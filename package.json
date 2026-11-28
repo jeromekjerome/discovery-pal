@@ -1,0 +1,18 @@
+{
+  "name": "discovery-pal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:init": "node scripts/init-db.mjs",
+    "provision": "node scripts/provision-pal.mjs",
+    "dev": "vercel dev"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.52.0",
+    "@neon/config": "^1.14.8",
+    "@neon/env": "^2.1.11",
+    "@neondatabase/serverless": "^1.2.1",
+    "dotenv": "^16.4.7"
+  }
+}
