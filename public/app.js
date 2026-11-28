@@ -10,7 +10,11 @@ let currentSession = null;
 let pollTimer = null;
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&", "<": "<", ">": ">", '"': """, "'": "'" }[c]));
+const esc = (s) => {
+  const d = document.createElement("div");
+  d.textContent = String(s ?? "");
+  return d.innerHTML.replace(/"/g, "\x26quot;").replace(/'/g, "\x26#39;");
+};
 const usd = (n) => "$" + Number(n || 0).toLocaleString("en-US");
 
 async function fetchJson(url, opts) {

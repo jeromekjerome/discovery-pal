@@ -1,11 +1,6 @@
 ﻿{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
-    "api/webhooks/*.js": {
-      "maxDuration": 60
-    },
-    "api/*.js": {
-      "maxDuration": 60
-    }
+    "api/generate-proposal.js": { "maxDuration": 60 },
+    "api/webhooks/tavus.js": { "maxDuration": 60 }
   }
 }
