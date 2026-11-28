@@ -1,0 +1,86 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Discovery PAL — AI Workflow Scoping & ROI Proposals</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Discovery PAL</h1>
+      <p class="sub">Tavus Raven-2 Video Discovery • Deterministic ROI • Claude Proposal Engine</p>
+    </div>
+    <span class="pill" id="liveBadge">Ready</span>
+  </header>
+
+  <main class="grid">
+    <section class="col-left">
+      <div class="card">
+        <h2>Launch Discovery Call</h2>
+        <form id="startForm" class="stack">
+          <input id="prospectName" placeholder="Prospect Name (e.g. Jordan Lee)" />
+          <input id="companyName" placeholder="Company Name (e.g. Acme Corp)" required />
+          <input id="meetingUrl" placeholder="Optional Zoom/Meet URL (leave blank for instant room)" />
+          <textarea id="customContext" rows="2" placeholder="Optional pre-call notes..."></textarea>
+          <button type="submit" id="startBtn" class="btn-primary">Start Discovery Session</button>
+        </form>
+        <div id="launchError" class="error hidden"></div>
+      </div>
+      <div class="card hidden" id="videoCard">
+        <div class="row-between">
+          <h2>Live Video Room</h2>
+          <div class="row-gap">
+            <a id="openTabLink" target="_blank" rel="noopener" class="btn-ghost">Open in New Tab</a>
+            <button id="toggleEmbedBtn" class="btn-ghost" type="button">Hide Video</button>
+          </div>
+        </div>
+        <iframe id="videoFrame" allow="camera; microphone; display-capture; fullscreen" class="video-frame"></iframe>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h2>Recent Sessions</h2>
+          <button id="refreshListBtn" class="btn-ghost" type="button">Refresh</button>
+        </div>
+        <div id="sessionList" class="session-list">Loading...</div>
+      </div>
+    </section>
+
+    <section class="col-right">
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2 id="activeTitle">Select or Start a Session</h2>
+            <p class="sub" id="activeMeta">Telemetry updates automatically every 4 seconds.</p>
+          </div>
+          <div class="row-gap">
+            <button id="genBtn" class="btn-primary" type="button" disabled>Generate Proposal</button>
+            <button id="regenBtn" class="btn-ghost" type="button" disabled>Regenerate</button>
+          </div>
+        </div>
+        <div id="stageGrid" class="stage-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2>Deterministic ROI & Guardrail Telemetry</h2>
+        <div id="roiGrid" class="roi-grid"><p class="sub">ROI metrics appear once proposal synthesis runs.</p></div>
+        <div id="telemetryExtra" class="telemetry-extra"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h2>Client-Ready Proposal</h2>
+          <div class="row-gap">
+            <button id="copyBtn" class="btn-ghost" type="button" disabled>Copy Markdown</button>
+            <button id="downloadBtn" class="btn-ghost" type="button" disabled>Download .md</button>
+          </div>
+        </div>
+        <pre id="proposalView" class="proposal-view">No proposal generated yet. Complete a call or click "Generate Proposal".</pre>
+      </div>
+    </section>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
