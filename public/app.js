@@ -110,7 +110,7 @@ $("startForm").addEventListener("submit", async (e) => {
   try {
     const data = await fetchJson("/api/start-session", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...startTokenHeader() },
       body: JSON.stringify({ prospectName: $("prospectName").value.trim(), companyName: $("companyName").value.trim(), meetingUrl: $("meetingUrl").value.trim(), customContext: $("customContext").value.trim() }),
     });
     activeId = data.conversation_id;
@@ -141,3 +141,12 @@ $("copyBtn").addEventListener("click", async () => { if (currentSession?.proposa
 $("downloadBtn").addEventListener("click", () => { if (!currentSession?.proposal_markdown) return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([currentSession.proposal_markdown], { type: "text/markdown" })); a.download = `proposal-${activeId}.md`; a.click(); });
 
 loadSessions();
+
+// A deployment that sets START_SESSION_TOKEN needs it on every start. The page reads it from this tab's
+// sessionStorage (key dpal_start_token), where the operator puts it; it is never in the page or its address.
+function startTokenHeader() {
+  try {
+    const token = sessionStorage.getItem("dpal_start_token");
+    return token ? { "x-start-token": token } : {};
+  } catch { return {}; }
+}

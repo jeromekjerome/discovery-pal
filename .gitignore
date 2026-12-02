@@ -8,3 +8,4 @@
 .neon
 .agents/
 .vercel
+.env.demo
