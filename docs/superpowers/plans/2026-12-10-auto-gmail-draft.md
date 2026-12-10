@@ -130,7 +130,7 @@
 ### Task 3b: Live Gmail spike (needs the owner; pulled forward from Task 8)
 
 This proves the duplicate-adoption mechanism against the real mailbox before Tasks 4–6 depend on it. The fakes in Task 3 can't.
-- [ ] **Step 1:** The owner does Google setup: Task 8 step 1 (project, APIs, consent screen published In production, Desktop client). `scripts/google-auth.mjs` from Task 7 is built first, as part of this task.
+- [ ] **Step 1:** The owner does Google setup: Task 8 step 2 (project, APIs, consent screen published In production, Desktop client). `scripts/google-auth.mjs` from Task 7 is built first, as part of this task.
 - [ ] **Step 2:** Run a throwaway script (`scratchpad`, not committed) using `createGoogleClient` with only the two scopes:
   - create a draft to the owner's own address with `Message-ID: <discovery-pal-spike-<ts>@discovery-pal.app>`;
   - `drafts.get?format=metadata` shows that same Message-ID;
