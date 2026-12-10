@@ -250,11 +250,15 @@ This proves the duplicate-adoption mechanism against the real mailbox before Tas
 ### Task 8: Owner setup and deploy (needs the owner)
 
 Not code. Each step needs the owner at a browser, or is outward-facing.
-- [ ] **Step 1:** Already done in Task 3b (Google project, OAuth client, consent as jeromekjerome@gmail.com). Re-run `google-auth.mjs` only if that token was revoked.
-- [ ] **Step 2:** The owner creates the Resend key.
-- [ ] **Step 3:** Check the Vercel plan. Set the env vars in Vercel, including `DRAFTS_START_AT` = now and a fresh random `CRON_SECRET`.
-- [ ] **Step 4:** With owner approval, push to `main` (Vercel deploys).
-- [ ] **Step 5:** Verify:
+- [ ] **Step 1 (first, before any push):** Run `node --env-file=.env scripts/init-db.mjs` against production. The new code selects and writes the new columns (`attempts`, `gmail_draft_id`, `lease_token`, `alerted_at`, ...), so deploying before the migration breaks the dashboard (`/api/sessions`) and the webhooks. The migration is additive and safe to run on the old code.
+- [ ] **Step 2:** Already done in Task 3b (Google project, OAuth client, consent as jeromekjerome@gmail.com). Re-run `google-auth.mjs` only if that token was revoked; leave both permission boxes ticked (the script refuses to print a token that is missing a scope).
+- [ ] **Step 3:** The owner creates the Resend key.
+- [ ] **Step 4:** Check the Vercel plan. Set the env vars in Vercel, including `DRAFTS_START_AT` = now and a fresh random `CRON_SECRET`.
+- [ ] **Step 5:** With owner approval, and only after Step 1, push to `main` (Vercel deploys).
+- [ ] **Step 6:** Verify:
   - The sweep endpoint returns 200 with the secret.
   - A test calendar event inviting `dewald-discovery@tavusinvite.com`, with a short call, produces a draft in Gmail drafts addressed to the other attendee.
+  - The signature from `config/signature.html` appears at the bottom of that real draft (confirms `includeFiles` bundled it; Vercel logs show a `[pipeline] config/signature.html ...` warning if not).
+  - cron-job.org: set the job's request timeout to its maximum and check its "disable after N failures" setting. The sweep can run for minutes (it stops starting sessions after 120s, but one in flight may run to 300s), so a short timeout would record false failures and may auto-disable the job. Confirm the job stays enabled after a sweep that processes a session.
+  - Send the test draft from Gmail to an address you control and inspect the received message's headers. Check what the prospect sees: the `Message-ID` (`<discovery-pal-<id>@discovery-pal.app>`) and the `X-Discovery-Pal-Session` header, and whether Gmail keeps or rewrites them on send.
   - Revoking the token in Google account settings produces one alert email.
