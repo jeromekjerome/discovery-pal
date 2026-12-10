@@ -548,3 +548,17 @@ test('proposal is generated even when the calendar lookup fails with a 5xx', asy
   assert.ok(h.row().proposal_json);
   assert.equal(h.row().attempts, 1);
 });
+
+test('defaultDeps loads the bundled signature without a BOM', () => {
+  const warn = console.warn;
+  const warnings = [];
+  console.warn = (m) => { warnings.push(m); };
+  try {
+    const d = defaultDeps();
+    assert.ok(d.config.signatureHtml.trim().length > 0);
+    assert.notEqual(d.config.signatureHtml.charCodeAt(0), 0xfeff);
+    assert.ok(!warnings.some((m) => /signature/.test(m)), 'no signature warning');
+  } finally {
+    console.warn = warn;
+  }
+});
