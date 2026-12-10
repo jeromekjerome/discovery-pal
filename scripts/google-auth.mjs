@@ -64,6 +64,14 @@ const server = http.createServer(async (req, res) => {
       console.error('No refresh_token returned. Revoke the app at https://myaccount.google.com/permissions and run again.');
       return finish(1);
     }
+    const granted = new Set(String(data.scope || '').split(/\s+/).filter(Boolean));
+    const missing = SCOPES.split(' ').filter((s) => !granted.has(s));
+    if (missing.length) {
+      page(res, 400, 'Not all permissions were granted. See the terminal.');
+      console.error(`Google did not grant: ${missing.join(', ')}`);
+      console.error('Re-run this script and leave both permission boxes ticked on the consent screen.');
+      return finish(1);
+    }
     page(res, 200, 'Done, you can close this tab.');
     console.log(`GOOGLE_REFRESH_TOKEN=${data.refresh_token}`);
     finish(0);
