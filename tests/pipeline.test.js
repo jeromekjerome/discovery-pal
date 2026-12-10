@@ -527,26 +527,38 @@ test('duplicate alert is not repeated when event_conflict handling then fails', 
 // ---------------------------------------------------------------------------
 
 test('proposal is generated even when Google auth fails on the calendar lookup', async () => {
-  const h = makeHarness();
-  h.google.listError = new GoogleAuthError('Google refresh token rejected (invalid_grant)');
-  const r = await processSession(ID, h.deps);
-  assert.equal(r.outcome, 'failed');
-  assert.equal(named(h.calls, 'generateProposal').length, 1);
-  assert.ok(h.row().proposal_json, 'proposal saved');
-  assert.equal(h.row().attempts, 0, 'auth failure refunds');
-  const order = h.calls.map((c) => (Array.isArray(c) ? c[0] : c));
-  assert.ok(order.indexOf('generateProposal') < order.indexOf('listEventsAround'));
-  assertLeaseFree(h);
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const h = makeHarness();
+    h.google.listError = new GoogleAuthError('Google refresh token rejected (invalid_grant)');
+    const r = await processSession(ID, h.deps);
+    assert.equal(r.outcome, 'failed');
+    assert.equal(named(h.calls, 'generateProposal').length, 1);
+    assert.ok(h.row().proposal_json, 'proposal saved');
+    assert.equal(h.row().attempts, 0, 'auth failure refunds');
+    const order = h.calls.map((c) => (Array.isArray(c) ? c[0] : c));
+    assert.ok(order.indexOf('generateProposal') < order.indexOf('listEventsAround'));
+    assertLeaseFree(h);
+  } finally {
+    console.error = orig;
+  }
 });
 
 test('proposal is generated even when the calendar lookup fails with a 5xx', async () => {
-  const h = makeHarness();
-  h.google.listError = new Error('calendar 500');
-  const r = await processSession(ID, h.deps);
-  assert.equal(r.outcome, 'failed');
-  assert.equal(named(h.calls, 'generateProposal').length, 1);
-  assert.ok(h.row().proposal_json);
-  assert.equal(h.row().attempts, 1);
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const h = makeHarness();
+    h.google.listError = new Error('calendar 500');
+    const r = await processSession(ID, h.deps);
+    assert.equal(r.outcome, 'failed');
+    assert.equal(named(h.calls, 'generateProposal').length, 1);
+    assert.ok(h.row().proposal_json);
+    assert.equal(h.row().attempts, 1);
+  } finally {
+    console.error = orig;
+  }
 });
 
 test('defaultDeps loads the bundled signature without a BOM', () => {
