@@ -47,6 +47,7 @@
 - [ ] **Step 2:** Record the decision at the top of this plan.
   - **Pro:** Task 6 adds the `*/15` cron to `vercel.json`.
   - **Hobby:** `vercel.json` gets no `crons` entry, since Hobby rejects crons more frequent than daily at deploy. The sweep is called every 15 minutes by an external scheduler (cron-job.org, free) with the bearer secret. `maxDuration: 300` is fine on both plans with fluid compute; confirm it's enabled in project settings.
+- **Result (checked 2026-12-10 via `vercel api`):** team plan **hobby**. Project has Fluid Compute on, with a default function timeout of 300s. So this plan follows the Hobby branch: no `crons` in `vercel.json`, and cron-job.org calls the sweep. Note: the project default was already 300s, and `vercel.json` explicitly *lowered* the webhook to 60s. That strengthens the timeout theory for the 2026-12-10 failure.
 
 ### Task 1: Event matching and recipient resolution
 
