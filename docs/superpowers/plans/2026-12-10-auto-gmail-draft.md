@@ -250,6 +250,8 @@ This proves the duplicate-adoption mechanism against the real mailbox before Tas
 ### Task 8: Owner setup and deploy (needs the owner)
 
 Not code. Each step needs the owner at a browser, or is outward-facing.
+
+> Update: Resend was replaced by Gmail self-send (owner decision 2026-12-10: no paid APIs). Alerts are emailed from the owner's Gmail to itself; skip any Resend step below.
 - [ ] **Step 1 (first, before any push):** Run `node --env-file=.env scripts/init-db.mjs` against production. The new code selects and writes the new columns (`attempts`, `gmail_draft_id`, `lease_token`, `alerted_at`, ...), so deploying before the migration breaks the dashboard (`/api/sessions`) and the webhooks. The migration is additive and safe to run on the old code.
 - [ ] **Step 2:** Already done in Task 3b (Google project, OAuth client, consent as jeromekjerome@gmail.com). Re-run `google-auth.mjs` only if that token was revoked; leave both permission boxes ticked (the script refuses to print a token that is missing a scope).
 - [ ] **Step 3:** The owner creates the Resend key.

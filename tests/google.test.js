@@ -165,3 +165,41 @@ test("403 without a scope marker stays a plain Error", async () => {
     },
   );
 });
+
+function decodeRaw(call) {
+  const { raw } = JSON.parse(call.opts.body);
+  return Buffer.from(raw, "base64url").toString("utf8");
+}
+
+test("sendToSelf fetches profile then sends From/To the profile address", async () => {
+  const f = fakeFetch([tokenOk, res(200, { emailAddress: "me@example.com" }), res(200, { id: "m1" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  const id = await g.sendToSelf({ subject: "Boom", text: "details" });
+  assert.equal(id, "m1");
+  assert.equal(f.calls[1].url, "https://gmail.googleapis.com/gmail/v1/users/me/profile");
+  assert.equal(f.calls[2].url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+  assert.equal(f.calls[2].opts.method, "POST");
+  const msg = decodeRaw(f.calls[2]);
+  assert.match(msg, /^From: me@example\.com\r\n/);
+  assert.match(msg, /\r\nTo: me@example\.com\r\n/);
+  assert.match(msg, /\r\nSubject: Boom\r\n/);
+  assert.match(msg, /Content-Type: text\/plain; charset=UTF-8/);
+});
+
+test("sendToSelf caches the profile address across sends", async () => {
+  const f = fakeFetch([tokenOk, res(200, { emailAddress: "me@example.com" }), res(200, { id: "a" }), res(200, { id: "b" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.sendToSelf({ subject: "1", text: "x" });
+  await g.sendToSelf({ subject: "2", text: "y" });
+  assert.equal(f.calls.filter((c) => c.url.endsWith("/profile")).length, 1);
+  assert.equal(f.calls.filter((c) => c.url.endsWith("/messages/send")).length, 2);
+});
+
+test("sendToSelf cannot be header-injected via subject", async () => {
+  const f = fakeFetch([tokenOk, res(200, { emailAddress: "me@example.com" }), res(200, { id: "m" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.sendToSelf({ subject: "hi\r\nBcc: x@y", text: "t" });
+  const headers = decodeRaw(f.calls[2]).split("\r\n\r\n")[0];
+  assert.doesNotMatch(headers, /^Bcc:/im);
+  assert.equal(headers.split("\r\n").filter((l) => /^Subject:/.test(l)).length, 1);
+});

@@ -416,37 +416,44 @@ test('never throws, even when the failure handler fails', async () => {
 // sendAlert
 // ---------------------------------------------------------------------------
 
-test('sendAlert posts to Resend with configured sender and recipient', async () => {
+test('sendAlert sends via google.sendToSelf with prefixed subject', async () => {
   const sent = [];
-  const fetch = async (url, init) => { sent.push({ url, init }); return { ok: true, status: 200, text: async () => '{}' }; };
-  await sendAlert({ subject: 'S', text: 'T' }, { fetch, env: { RESEND_API_KEY: 'k', ALERT_EMAIL_TO: 'owner@example.com' } });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].url, 'https://api.resend.com/emails');
-  assert.equal(sent[0].init.method, 'POST');
-  assert.equal(sent[0].init.headers.Authorization, 'Bearer k');
-  const body = JSON.parse(sent[0].init.body);
-  assert.equal(body.from, 'Discovery PAL <onboarding@resend.dev>');
-  assert.deepEqual(body.to, ['owner@example.com']);
-  assert.equal(body.subject, 'S');
-  assert.equal(body.text, 'T');
-
-  sent.length = 0;
-  await sendAlert({ subject: 'S', text: 'T' }, { fetch, env: { RESEND_API_KEY: 'k', ALERT_EMAIL_TO: 'o@x.com', ALERT_FROM: 'Me <me@x.com>' } });
-  assert.equal(JSON.parse(sent[0].init.body).from, 'Me <me@x.com>');
+  const google = { sendToSelf: async (m) => { sent.push(m); return 'id1'; } };
+  await sendAlert({ subject: 'S', text: 'T' }, { google, env: {} });
+  assert.deepEqual(sent, [{ subject: '[discovery-pal] S', text: 'T' }]);
 });
 
-test('sendAlert never throws and skips fetch without config', async () => {
-  let called = 0;
+test('sendAlert does not double-prefix the subject', async () => {
+  const sent = [];
+  const google = { sendToSelf: async (m) => { sent.push(m); } };
+  await sendAlert({ subject: '[discovery-pal] S', text: 'T' }, { google, env: {} });
+  assert.equal(sent[0].subject, '[discovery-pal] S');
+});
+
+test('sendAlert never throws when sendToSelf rejects', async () => {
   const orig = console.error;
-  console.error = () => {};
+  const logged = [];
+  console.error = (m) => logged.push(String(m));
   try {
-    await sendAlert({ subject: 'S', text: 'T' }, { fetch: async () => { called++; }, env: {} });
-    assert.equal(called, 0);
-    await sendAlert({ subject: 'S', text: 'T' }, { fetch: async () => { throw new Error('net'); }, env: { RESEND_API_KEY: 'k', ALERT_EMAIL_TO: 'o@x.com' } });
-    await sendAlert({ subject: 'S', text: 'T' }, { fetch: async () => ({ ok: false, status: 422, text: async () => 'bad' }), env: { RESEND_API_KEY: 'k', ALERT_EMAIL_TO: 'o@x.com' } });
+    await sendAlert({ subject: 'S', text: 'T' }, { google: { sendToSelf: async () => { throw new Error('boom'); } }, env: {} });
   } finally {
     console.error = orig;
   }
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /S.*boom/);
+});
+
+test('sendAlert logs and returns when Google is not configured', async () => {
+  const orig = console.error;
+  const logged = [];
+  console.error = (m) => logged.push(String(m));
+  try {
+    await sendAlert({ subject: 'S', text: 'T' }, { env: {} });
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /not configured/);
 });
 
 // ---------------------------------------------------------------------------
