@@ -6,7 +6,8 @@
   "scripts": {
     "db:init": "node scripts/init-db.mjs",
     "provision": "node scripts/provision-pal.mjs",
-    "dev": "vercel dev"
+    "dev": "vercel dev",
+    "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.52.0",
