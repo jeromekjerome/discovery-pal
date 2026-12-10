@@ -116,3 +116,36 @@ test("non-2xx other than auth throws Error with status and body", async () => {
     },
   );
 });
+
+test("invalid_client and unauthorized_client throw GoogleAuthError", async () => {
+  for (const error of ["invalid_client", "unauthorized_client"]) {
+    const f = fakeFetch([res(401, { error })]);
+    const g = createGoogleClient({ fetch: f, env: ENV });
+    await assert.rejects(() => g.listEventsAround(new Date(), 30), GoogleAuthError, error);
+  }
+});
+
+test("403 with insufficient scope throws GoogleAuthError", async () => {
+  const bodies = [
+    { error: { code: 403, status: "PERMISSION_DENIED", details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } },
+    { error: { code: 403, errors: [{ reason: "insufficientPermissions" }] } },
+  ];
+  for (const body of bodies) {
+    const f = fakeFetch([tokenOk(), res(403, body)]);
+    const g = createGoogleClient({ fetch: f, env: ENV });
+    await assert.rejects(() => g.createDraft("x"), GoogleAuthError);
+  }
+});
+
+test("403 without a scope marker stays a plain Error", async () => {
+  const f = fakeFetch([tokenOk(), res(403, { error: { code: 403, errors: [{ reason: "rateLimitExceeded" }] } })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await assert.rejects(
+    () => g.createDraft("x"),
+    (e) => {
+      assert.ok(!(e instanceof GoogleAuthError));
+      assert.match(e.message, /403/);
+      return true;
+    },
+  );
+});
