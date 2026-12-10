@@ -81,6 +81,16 @@ test('negative or null payback renders N/A', () => {
   }
 });
 
+test('negative net savings and ROI render N/A', () => {
+  const html = renderDraftHtml(proposal(), roi({ net_annual_savings_usd: -12000, first_year_roi_pct: -40 }), opts);
+  assert.ok(!html.includes('$-'));
+  assert.ok(!html.includes('-40%'));
+  assert.ok(!html.includes('-12,000'));
+  const missing = renderDraftHtml(proposal(), roi({ net_annual_savings_usd: undefined, first_year_roi_pct: undefined }), opts);
+  assert.ok(!missing.includes('undefined'));
+  assert.ok(!missing.includes('$0<'));
+});
+
 test('raw message headers', () => {
   const msg = decode(buildRawMessage({ to: ['a@x.com', 'b@y.com'], subject: 'Hello', html: '<p>Hi</p>', conversationId: 'c0b7' }));
   assert.ok(msg.includes('To: a@x.com, b@y.com\r\n'));
