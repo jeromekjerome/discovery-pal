@@ -51,6 +51,7 @@ await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS last_error TEX
 await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;`;
 await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS alerted_at TIMESTAMPTZ;`;
 await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS draft_skipped_reason TEXT;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS lease_token TEXT;`;
 
 await sql`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_calendar_event_drafted
