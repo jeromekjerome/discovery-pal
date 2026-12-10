@@ -43,4 +43,26 @@ await sql`
   ON webhook_events (conversation_id, received_at DESC);
 `;
 
-console.log("Neon tables ready: discovery_sessions, webhook_events");
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS calendar_event_id TEXT;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS gmail_draft_id TEXT;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS draft_recipient TEXT;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS last_error TEXT;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS alerted_at TIMESTAMPTZ;`;
+await sql`ALTER TABLE discovery_sessions ADD COLUMN IF NOT EXISTS draft_skipped_reason TEXT;`;
+
+await sql`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_calendar_event_drafted
+  ON discovery_sessions (calendar_event_id)
+  WHERE gmail_draft_id IS NOT NULL;
+`;
+
+await sql`
+  CREATE TABLE IF NOT EXISTS app_alerts (
+    key TEXT PRIMARY KEY,
+    sent_at TIMESTAMPTZ NOT NULL
+  );
+`;
+
+console.log("Neon tables ready: discovery_sessions, webhook_events, app_alerts");
