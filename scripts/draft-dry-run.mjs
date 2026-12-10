@@ -8,7 +8,7 @@ import path from 'node:path';
 import { getSession } from '../lib/db.js';
 import { createGoogleClient, googleConfigured } from '../lib/google.js';
 import {
-  findMatchingEvent, resolveRecipients, findRawFieldNames, buildSubject, renderDraftHtml,
+  findMatchingEvent, resolveRecipients, buildOwnerNotes, firstNameFor, buildSubject, renderDraftHtml,
 } from '../lib/draft.js';
 
 const WINDOW_MINUTES = 30;
@@ -66,16 +66,8 @@ try {
 const prospectEmail = session.objectives?.['04_scope_and_handoff']?.variables?.prospect_email;
 const { to, recipientNote } = resolveRecipients(event, { excludeEmails, prospectEmail });
 
-const ownerNotes = [];
-if (recipientNote) ownerNotes.push(recipientNote);
-const rawFields = findRawFieldNames(session.proposal_json?.executive_summary);
-if (rawFields.length) {
-  ownerNotes.push(`The executive summary contains raw field names (${[...new Set(rawFields)].join(', ')}). Rewrite them in plain language before sending.`);
-}
-const first = to[0]
-  ? (event.attendees || []).find((a) => String(a.email || '').trim().toLowerCase() === to[0].toLowerCase())
-  : null;
-const firstName = first?.displayName ? String(first.displayName).trim().split(/\s+/)[0] || undefined : undefined;
+const ownerNotes = buildOwnerNotes({ recipientNote, proposalJson: session.proposal_json });
+const firstName = firstNameFor(event, to);
 
 const html = renderDraftHtml(session.proposal_json, session.roi_metrics, { firstName, ownerNotes, signatureHtml });
 const subject = buildSubject(session.proposal_json?.title, to.length > 0);

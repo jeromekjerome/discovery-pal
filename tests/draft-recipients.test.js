@@ -78,3 +78,18 @@ test('no note when captured email confirms the To', () => {
   const r = resolveRecipients(makeEvent(), { excludeEmails: EXCL, prospectEmail: 'Eric.Ezenwanne@commongroundbio.com' });
   assert.equal(r.recipientNote, null);
 });
+
+const twoInvitees = () => ({ ...makeEvent(), attendees: [...makeEvent().attendees, { email: 'cfo@commongroundbio.com' }] });
+
+test('captured email matching one of several To notes only the unconfirmed others', () => {
+  const r = resolveRecipients(twoInvitees(), { excludeEmails: EXCL, prospectEmail: 'eric.ezenwanne@commongroundbio.com' });
+  assert.deepEqual(r.to, ['eric.ezenwanne@commongroundbio.com', 'cfo@commongroundbio.com']);
+  assert.match(r.recipientNote, /^Recipient cfo@commongroundbio\.com is unconfirmed /);
+  assert.doesNotMatch(r.recipientNote, /differs/);
+});
+
+test('captured email matching none of several To keeps the mismatch note', () => {
+  const r = resolveRecipients(twoInvitees(), { excludeEmails: EXCL, prospectEmail: 'someone@else.com' });
+  assert.match(r.recipientNote, /differs/);
+  assert.match(r.recipientNote, /someone@else\.com/);
+});

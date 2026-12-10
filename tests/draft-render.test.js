@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findRawFieldNames, buildSubject, renderDraftHtml, buildRawMessage } from '../lib/draft.js';
+import {
+  findRawFieldNames, buildSubject, renderDraftHtml, buildRawMessage, buildOwnerNotes, firstNameFor,
+} from '../lib/draft.js';
 
 const TITLE = 'Automated Logic-Bug Hunting Across Verified Code and LLM-Agent Simulations: Indicative Workflow Automation Proposal';
 
@@ -105,4 +107,33 @@ test('raw message headers', () => {
 
   const none = decode(buildRawMessage({ to: [], subject: 'S', html: 'x', conversationId: 'c' }));
   assert.ok(!/^To:/m.test(none));
+});
+
+test('truncated subject never ends in punctuation', () => {
+  const s = buildSubject(TITLE, true);
+  assert.equal(s, 'Proposal draft: Automated Logic-Bug Hunting Across Verified Code and LLM-Agent Simulations');
+  assert.doesNotMatch(s, /[\s:;,.\-\u2013\u2014]$/);
+  const dashed = buildSubject(`${'Word '.repeat(14)}Stuff \u2014 and more words to push past the limit`, true);
+  assert.doesNotMatch(dashed, /[\s:;,.\-\u2013\u2014]$/);
+  assert.equal(buildSubject('Short: and fine.', true), 'Proposal draft: Short: and fine.', 'untruncated titles keep punctuation');
+});
+
+test('buildOwnerNotes collects the recipient note and raw field names', () => {
+  assert.deepEqual(buildOwnerNotes({ recipientNote: null, proposalJson: { executive_summary: 'Plain.' } }), []);
+  const notes = buildOwnerNotes({
+    recipientNote: 'Check the recipient.',
+    proposalJson: { executive_summary: 'Saves annual_labor_savings_usd and annual_labor_savings_usd per year.' },
+  });
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0], 'Check the recipient.');
+  assert.match(notes[1], /\(annual_labor_savings_usd\)/);
+  assert.deepEqual(buildOwnerNotes({}), []);
+});
+
+test('firstNameFor uses the displayName of the first To attendee', () => {
+  const event = { attendees: [{ email: 'Eric@x.com', displayName: '  Eric Ezenwanne ' }, { email: 'b@x.com' }] };
+  assert.equal(firstNameFor(event, ['eric@X.com']), 'Eric');
+  assert.equal(firstNameFor(event, ['b@x.com']), undefined);
+  assert.equal(firstNameFor(event, []), undefined);
+  assert.equal(firstNameFor({}, ['a@x.com']), undefined);
 });
