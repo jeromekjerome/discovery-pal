@@ -31,8 +31,22 @@
 3. **Dashboard poller after a new status.** `public/app.js` polls until `proposal_ready`. A session that moves on to `draft_ready` (or is skipped) would otherwise poll forever. → Task 6 step that stops polling on `proposal_ready` or `draft_ready`.
 4. **Webhook retry after a crash between draft creation and the DB write.** Expected: the existing draft is adopted, not duplicated. → Task 5 test `adopts an existing draft found by Message-ID`.
 5. **Model still writes snake_case field names in the summary.** Expected: the draft is created with a note to the owner at the top, not silently. → Task 2 test `flags raw field names`.
+6. **Calendar address is wrong.** On 2026-12-10 the invite said `eric.ezenwanne@` but Eric mails from `ericezenwanne@`, and no email was captured on the call. Expected: any To address not confirmed by a valid captured `prospect_email` gets an owner note ("unconfirmed recipient, check before sending"). → Task 1 test `unconfirmed recipient note when nothing was captured`.
+7. **A booked call whose session starts more than 30 min off its event** gets no draft. Expected: the skip reason is visible in the dashboard. Accepted gap (no alert), because dashboard-started calls hit the same path and alerting would be noise. → Task 6 dashboard step.
+
+## Known unknowns
+
+- The cause of the 2026-12-10 auto-proposal failure is unconfirmed. Vercel runtime logs were already gone the same afternoon (consistent with the Hobby plan's short retention). The 60s timeout is the leading guess. The pipeline stores every error in `last_error`, so the next failure is recorded in Neon regardless of log retention.
+- Vercel plan (decided in Task 0).
 
 ---
+
+### Task 0: Confirm the Vercel plan (before any code)
+
+- [ ] **Step 1:** Ask the owner, or check the Vercel dashboard billing page, whether the team `jerome-w-dewalds-projects` is on Hobby or Pro.
+- [ ] **Step 2:** Record the decision at the top of this plan.
+  - **Pro:** Task 6 adds the `*/15` cron to `vercel.json`.
+  - **Hobby:** `vercel.json` gets no `crons` entry, since Hobby rejects crons more frequent than daily at deploy. The sweep is called every 15 minutes by an external scheduler (cron-job.org, free) with the bearer secret. `maxDuration: 300` is fine on both plans with fluid compute; confirm it's enabled in project settings.
 
 ### Task 1: Event matching and recipient resolution
 
@@ -43,7 +57,7 @@
 **Interfaces:**
 - Produces:
   - `findMatchingEvent(events: CalendarEvent[], palEmail: string, createdAt: Date|string, windowMinutes = 30) -> CalendarEvent|null`: the closest-starting event within the window that has `palEmail` as an attendee.
-  - `resolveRecipients(event: CalendarEvent, { excludeEmails: string[], prospectEmail?: string }) -> { to: string[], mismatchNote: string|null }`
+  - `resolveRecipients(event: CalendarEvent, { excludeEmails: string[], prospectEmail?: string }) -> { to: string[], recipientNote: string|null }`. `recipientNote` is null only when every To address equals (case-insensitive) a valid captured `prospectEmail`.
   - `CalendarEvent` is the Google Calendar `events.list` item shape (`id`, `start.dateTime`, `attendees[{email, self?, resource?, displayName?}]`).
 
 - [ ] **Step 1: Write failing tests.** Use the 2026-12-10 event as the fixture: attendees `boardy@boardy.ai`, `dewald-discovery@tavusinvite.com`, `eric.ezenwanne@commongroundbio.com`, `jeromekjerome@gmail.com` (self), start `2026-12-10T09:00:00-05:00`.
@@ -53,8 +67,9 @@
   - `PAL email match is case-insensitive`.
   - `excludes self, tavusinvite and configured bots`: `to` deep-equals `['eric.ezenwanne@commongroundbio.com']` with excludeEmails `['Boardy@boardy.ai']`.
   - `empty to when only excluded attendees remain`: `to` deep-equals `[]`.
-  - `notes mismatch with captured email`: prospectEmail `eric.ezanwani@commongroundbio.com` → mismatchNote contains both addresses.
-  - `no note when captured email is garbled or matches`: prospectEmail `eric.ezanwani— @commongroundbio.com` → null. A To address given in different case → null.
+  - `notes mismatch with captured email`: prospectEmail `eric.ezanwani@commongroundbio.com` → recipientNote contains both addresses.
+  - `unconfirmed recipient note when nothing was captured`: prospectEmail undefined, or garbled `eric.ezanwani— @commongroundbio.com` → recipientNote contains `eric.ezenwanne@commongroundbio.com` and the word `unconfirmed`.
+  - `no note when captured email confirms the To`: prospectEmail `Eric.Ezenwanne@commongroundbio.com` → null.
 - [ ] **Step 2: Run** `npm test`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement both functions in `lib/draft.js`.** A valid address is `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`.
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
@@ -111,6 +126,17 @@
 - [ ] **Step 4: Run** `npm test`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: minimal Gmail and Calendar REST client`
 
+### Task 3b: Live Gmail spike (needs the owner; pulled forward from Task 8)
+
+This proves the duplicate-adoption mechanism against the real mailbox before Tasks 4–6 depend on it. The fakes in Task 3 can't.
+- [ ] **Step 1:** The owner does Google setup: Task 8 step 1 (project, APIs, consent screen published In production, Desktop client). `scripts/google-auth.mjs` from Task 7 is built first, as part of this task.
+- [ ] **Step 2:** Run a throwaway script (`scratchpad`, not committed) using `createGoogleClient` with only the two scopes:
+  - create a draft to the owner's own address with `Message-ID: <discovery-pal-spike-<ts>@discovery-pal.app>`;
+  - `drafts.get?format=metadata` shows that same Message-ID;
+  - `findDraftByMessageId` returns the draft's id;
+  - delete it with `DELETE users/me/drafts/<id>`.
+- [ ] **Step 3:** All four pass → continue. Any fail → stop and bring it back to the owner. The adoption design (Global Constraints, Message-ID line) has to change before Task 5.
+
 ### Task 4: Schema and DB functions
 
 **Files:**
@@ -148,13 +174,14 @@
 **Interfaces:**
 - Consumes: Tasks 1–4, and `generateProposalForSession` from `lib/proposal.js`.
 - Produces:
-  - `sendAlert({ subject, text }, { fetch, env }) -> Promise<void>`: POST to `https://api.resend.com/emails` with `from: env.ALERT_FROM || 'Discovery PAL <onboarding@resend.dev>'` and `to: env.ALERT_EMAIL_TO`. Never throws; logs on failure.
+  - `sendAlert({ subject, text }, { fetch, env }) -> Promise<void>`: POST to `https://api.resend.com/emails` with `from: env.ALERT_FROM || 'Discovery PAL <onboarding@resend.dev>'` and `to: env.ALERT_EMAIL_TO`. Never throws; logs on failure. Resend's shared `onboarding@resend.dev` sender only delivers to the Resend account's own signup address, so `ALERT_EMAIL_TO` must be that address unless a domain is verified and `ALERT_FROM` set. The README states this. Verify in Task 8 by sending one test alert.
   - `processSession(conversationId, deps = defaultDeps()) -> Promise<{ outcome: 'drafted'|'adopted'|'skipped'|'proposal_only'|'failed'|'busy', reason?: string }>`. `deps = { db, google /* createGoogleClient result or null */, generateProposal, alert, config: { palEmail, excludeEmails, startAt, signatureHtml }, now }`.
-- Flow: load session → no transcript: `skipped`.
-  - If not eligible (`objectives = {}`, or `created_at < startAt`), or `google` is null: generate the proposal if missing (today's behavior), `markSkipped` with a reason when eligibility failed, and return `proposal_only`.
-  - Otherwise list events and `findMatchingEvent`. No match → generate the proposal if missing, `markSkipped('no matching calendar event')`, return `proposal_only`.
-  - Event already drafted by another session → `markSkipped('event already drafted by <id>')`, return `skipped`.
-  - `acquireLease`. Null → `busy`.
+- Flow. Only free DB checks happen before the lease; every Google or Claude call happens under it, so every failure is counted:
+  - Load session → no transcript: `skipped`.
+  - `acquireLease`. Null → `busy`. (Covers ineligible sessions too, so their proposal generation is counted and capped.)
+  - Not eligible (`objectives = {}` or `created_at < startAt`), or `google` is null → generate the proposal if missing (today's behavior), `markSkipped` with the reason when eligibility failed, `releaseLease(null)`, return `proposal_only`.
+  - List events and `findMatchingEvent`. No match → generate the proposal if missing, `markSkipped('no matching calendar event')`, `releaseLease(null)`, return `proposal_only`.
+  - Event already drafted by another session → `markSkipped('event already drafted by <id>')`, `releaseLease(null)`, return `skipped`.
   - Generate the proposal if missing.
   - `findDraftByMessageId`. Found → `recordDraft`, return `adopted`.
   - Otherwise render (owner notes = recipient mismatch note + raw-field-name warning), `createDraft`, `recordDraft`, return `drafted`.
@@ -168,6 +195,8 @@
   - `second session for an already-drafted event is skipped`
   - `adopts an existing draft found by Message-ID`: createDraft is not called, recordDraft is called with the found id.
   - `busy when lease is held`
+  - `lease is taken before any Google or Claude call`: a fake recording call order shows `acquireLease` before `listEventsAround` and `generateProposal`. A calendar error or a proposal error leads to `releaseLease` with the message, and attempts goes up by one.
+  - `refund and release never run without a held lease`: with `acquireLease` returning null, neither is called.
   - `auth failure refunds the attempt and alerts once per day`: two runs → `refundAttempt` twice, alert once.
   - `fifth failure alerts once and marks alerted`
   - `google not configured keeps today's behavior`: the proposal is generated, the outcome is `proposal_only`, and no throw.
@@ -186,7 +215,7 @@
 - Consumes: `processSession`, `listSweepCandidates`.
 - Produces: `GET /api/cron/sweep-drafts` returns 401 unless `Authorization: Bearer ${CRON_SECRET}`. Otherwise it runs `processSession` sequentially on up to 3 candidates and returns `{ processed: [{ conversation_id, outcome, reason }] }`.
 
-- [ ] **Step 1: Implement the sweep endpoint.** In `vercel.json`, set `maxDuration: 300` for all three functions and add `"crons": [{ "path": "/api/cron/sweep-drafts", "schedule": "*/15 * * * *" }]`.
+- [ ] **Step 1: Implement the sweep endpoint.** In `vercel.json`, set `maxDuration: 300` for all three functions. Add `"crons": [{ "path": "/api/cron/sweep-drafts", "schedule": "*/15 * * * *" }]` only if Task 0 found Pro. On Hobby, the README's cron-job.org setup replaces it.
 - [ ] **Step 2: Dashboard.**
   - Stop polling when status is `proposal_ready` or `draft_ready`.
   - Show `last_error` or `draft_skipped_reason` in the `activeMeta` line when set.
@@ -198,15 +227,19 @@
 ### Task 7: Setup scripts, dry run and docs
 
 **Files:**
-- Create: `scripts/google-auth.mjs`, `scripts/draft-dry-run.mjs`
+- Create: `scripts/draft-dry-run.mjs` (`scripts/google-auth.mjs` is built in Task 3b)
 - Modify: `.env.example`, `README.md`
 
 **Interfaces:**
 - `node --env-file=.env scripts/google-auth.mjs` starts a loopback server on `127.0.0.1` (random port) and prints the consent URL (`access_type=offline`, `prompt=consent`, the two scopes). It then exchanges the code and prints `GOOGLE_REFRESH_TOKEN=...`.
 - `node --env-file=.env scripts/draft-dry-run.mjs <conversation_id>` runs matching, recipients and rendering against the live session using the real Calendar API if configured, otherwise a `--event <json-file>` fixture. It writes the HTML to the scratch path it prints and creates no draft.
 
-- [ ] **Step 1: Implement both scripts.**
-- [ ] **Step 2: Dry run** on `c0b7298006cce416` with the 2026-12-10 event fixture. Expected: To `eric.ezenwanne@commongroundbio.com`, a subject starting `Proposal draft: `, and an HTML file that opens with no raw field names in the summary.
+- [ ] **Step 1: Implement the dry-run script.**
+- [ ] **Step 2: Dry run** on `c0b7298006cce416` with the 2026-12-10 event fixture. Expected:
+- To `eric.ezenwanne@commongroundbio.com`;
+- an owner note at the top flagging it as an unconfirmed recipient (his real sending address is `ericezenwanne@`);
+- a subject starting `Proposal draft: `;
+- an HTML file with no raw field names in the summary.
 - [ ] **Step 3: Docs.**
   - Add every env var from Global Constraints to `.env.example`.
   - Add a README "Gmail drafts setup" section covering: create the Google Cloud project "discovery-pal", enable the Gmail and Calendar APIs, set the consent screen to External and publish it "In production", create a Desktop OAuth client, run `google-auth.mjs`, create a Resend account and key, set the Vercel env vars, and set `DRAFTS_START_AT` to the deploy time.
@@ -216,7 +249,7 @@
 ### Task 8: Owner setup and deploy (needs the owner)
 
 Not code. Each step needs the owner at a browser, or is outward-facing.
-- [ ] **Step 1:** The owner creates the Google Cloud project and OAuth client by following the README. Then run `google-auth.mjs` and the owner consents as jeromekjerome@gmail.com.
+- [ ] **Step 1:** Already done in Task 3b (Google project, OAuth client, consent as jeromekjerome@gmail.com). Re-run `google-auth.mjs` only if that token was revoked.
 - [ ] **Step 2:** The owner creates the Resend key.
 - [ ] **Step 3:** Check the Vercel plan. Set the env vars in Vercel, including `DRAFTS_START_AT` = now and a fresh random `CRON_SECRET`.
 - [ ] **Step 4:** With owner approval, push to `main` (Vercel deploys).
