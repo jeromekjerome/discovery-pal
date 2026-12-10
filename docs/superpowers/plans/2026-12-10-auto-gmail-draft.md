@@ -22,14 +22,14 @@
 - Retry cap: 5 attempts per session, one counter shared by proposal generation and drafting. Lease length is 5 minutes. The sweep only looks at sessions from the last 7 days created at or after `DRAFTS_START_AT`, oldest first, at most 3 per run.
 - Alerts: one per session when it exhausts its attempts (stamped in `alerted_at`), and at most one per 24 h for Google auth failure (`invalid_grant`).
 - `maxDuration` is 300 for `api/webhooks/tavus.js`, `api/generate-proposal.js` and `api/cron/sweep-drafts.js`.
-- The draft carries `Message-ID: <discovery-pal-<conversation_id>@discovery-pal.app>` and `X-Discovery-Pal-Session: <conversation_id>`. Before creating a draft, the pipeline looks for an existing one with `q=rfc822msgid:<that id>`. (Spec says a custom header. Gmail can't search custom headers, so the Message-ID carries the session id and the header is kept for people reading the raw message.)
+- The draft carries `Message-ID: <discovery-pal-<conversation_id>@discovery-pal.app>` and `X-Discovery-Pal-Session: <conversation_id>`. Before creating a draft, the pipeline looks for an existing one by listing recent `"Proposal draft"` drafts and matching the `X-Discovery-Pal-Session` header. (Gmail rewrites Message-ID on `drafts.create` but keeps custom headers verbatim, so the header is the dedupe key.)
 
 ## Review Focus
 
 1. **Google login revoked mid-week.** Every run hits `invalid_grant`. Expected: one alert a day and no attempts used up, so sessions recover by themselves after the owner re-runs `scripts/google-auth.mjs`. → Task 5 test `auth failure refunds the attempt and alerts once per day`.
 2. **Two Tavus conversations for one calendar event, both with objectives.** Expected: one draft. → Task 5 test `second session for an already-drafted event is skipped`.
 3. **Dashboard poller after a new status.** `public/app.js` polls until `proposal_ready`. A session that moves on to `draft_ready` (or is skipped) would otherwise poll forever. → Task 6 step that stops polling on `proposal_ready` or `draft_ready`.
-4. **Webhook retry after a crash between draft creation and the DB write.** Expected: the existing draft is adopted, not duplicated. → Task 5 test `adopts an existing draft found by Message-ID`.
+4. **Webhook retry after a crash between draft creation and the DB write.** Expected: the existing draft is adopted, not duplicated. → Task 5 test `adopts an existing draft found by session header`.
 5. **Model still writes snake_case field names in the summary.** Expected: the draft is created with a note to the owner at the top, not silently. → Task 2 test `flags raw field names`.
 6. **Calendar address is wrong.** On 2026-12-10 the invite said `eric.ezenwanne@` but Eric mails from `ericezenwanne@`, and no email was captured on the call. Expected: any To address not confirmed by a valid captured `prospect_email` gets an owner note ("unconfirmed recipient, check before sending"). → Task 1 test `unconfirmed recipient note when nothing was captured`.
 7. **A booked call whose session starts more than 30 min off its event** gets no draft. Expected: the skip reason is visible in the dashboard. Accepted gap (no alert), because dashboard-started calls hit the same path and alerting would be noise. → Task 6 dashboard step.
@@ -113,13 +113,13 @@
 - Produces:
   - `class GoogleAuthError extends Error`, thrown when the token endpoint returns `invalid_grant`, or on a 401 after refreshing.
   - `googleConfigured(env = process.env) -> boolean`
-  - `createGoogleClient({ fetch = globalThis.fetch, env = process.env }) -> { listEventsAround(createdAt: Date, windowMinutes: number) -> Promise<CalendarEvent[]>, findDraftByMessageId(messageId: string) -> Promise<string|null>, createDraft(raw: string) -> Promise<string> }`. The ids returned are Gmail draft ids. The access token is cached on the client instance.
+  - `createGoogleClient({ fetch = globalThis.fetch, env = process.env }) -> { listEventsAround(createdAt: Date, windowMinutes: number) -> Promise<CalendarEvent[]>, findDraftBySession(sessionId: string) -> Promise<string|null>, createDraft(raw: string) -> Promise<string> }`. The ids returned are Gmail draft ids. The access token is cached on the client instance.
 
 - [ ] **Step 1: Write failing tests** with a fake `fetch` that records requests.
   - `refreshes token with client credentials`: POST `https://oauth2.googleapis.com/token`, form body has `grant_type=refresh_token`.
   - `invalid_grant throws GoogleAuthError`.
   - `listEventsAround queries primary calendar with singleEvents and window`: URL contains `calendars/primary/events`, `singleEvents=true`, and `timeMin`/`timeMax` 30 min either side.
-  - `findDraftByMessageId uses rfc822msgid query`: `drafts?q=rfc822msgid%3A...`. Returns the first draft id, or null when `drafts` is absent.
+  - `findDraftBySession` lists `"Proposal draft" newer_than:30d`, fetches each draft's metadata, and returns the first whose `X-Discovery-Pal-Session` header equals the session id, else null.
   - `createDraft posts message.raw and returns id`.
   - `non-2xx other than auth throws Error with status and body`.
 - [ ] **Step 2: Run** `npm test`. Expected: FAIL.
@@ -134,7 +134,7 @@ This proves the duplicate-adoption mechanism against the real mailbox before Tas
 - [ ] **Step 2:** Run a throwaway script (`scratchpad`, not committed) using `createGoogleClient` with only the two scopes:
   - create a draft to the owner's own address with `Message-ID: <discovery-pal-spike-<ts>@discovery-pal.app>`;
   - `drafts.get?format=metadata` shows that same Message-ID;
-  - `findDraftByMessageId` returns the draft's id;
+  - `findDraftBySession` returns the draft's id (Gmail rewrites Message-ID, so the session header is what is matched);
   - delete it with `DELETE users/me/drafts/<id>`.
 - [ ] **Step 3:** All four pass → continue. Any fail → stop and bring it back to the owner. The adoption design (Global Constraints, Message-ID line) has to change before Task 5.
 
@@ -184,7 +184,7 @@ This proves the duplicate-adoption mechanism against the real mailbox before Tas
   - List events and `findMatchingEvent`. No match → generate the proposal if missing, `markSkipped('no matching calendar event')`, `releaseLease(null)`, return `proposal_only`.
   - Event already drafted by another session → `markSkipped('event already drafted by <id>')`, `releaseLease(null)`, return `skipped`.
   - Generate the proposal if missing.
-  - `findDraftByMessageId`. Found → `recordDraft`, return `adopted`.
+  - `findDraftBySession`. Found → `recordDraft`, return `adopted`.
   - Otherwise render (owner notes = recipient mismatch note + raw-field-name warning), `createDraft`, `recordDraft`, return `drafted`.
   - Any error: `GoogleAuthError` → `refundAttempt`, and alert if `claimDailyAlert('google_auth')`. Anything else → `releaseLease(err.message)`, and if attempts reached 5, alert and `markAlerted`. Return `failed`.
 
@@ -194,7 +194,7 @@ This proves the duplicate-adoption mechanism against the real mailbox before Tas
   - `session before startAt is not drafted`
   - `no matching event marks skipped and still generates proposal`
   - `second session for an already-drafted event is skipped`
-  - `adopts an existing draft found by Message-ID`: createDraft is not called, recordDraft is called with the found id.
+  - `adopts an existing draft found by session header`: createDraft is not called, recordDraft is called with the found id.
   - `busy when lease is held`
   - `lease is taken before any Google or Claude call`: a fake recording call order shows `acquireLease` before `listEventsAround` and `generateProposal`. A calendar error or a proposal error leads to `releaseLease` with the message, and attempts goes up by one.
   - `refund and release never run without a held lease`: with `acquireLease` returning null, neither is called.

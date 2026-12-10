@@ -49,7 +49,7 @@ test("access token is cached across calls", async () => {
   const f = fakeFetch([tokenOk(), res(200, {}), res(200, {})]);
   const g = createGoogleClient({ fetch: f, env: ENV });
   await g.listEventsAround(new Date(), 30);
-  await g.findDraftByMessageId("abc");
+  await g.findDraftBySession("abc");
   assert.equal(f.calls.filter((c) => c.url.includes("oauth2")).length, 1);
 });
 
@@ -84,12 +84,28 @@ test("listEventsAround queries primary calendar with singleEvents and window", a
   assert.equal(u.searchParams.get("timeMax"), "2026-01-01T12:30:00.000Z");
 });
 
-test("findDraftByMessageId uses rfc822msgid query", async () => {
-  const f = fakeFetch([tokenOk(), res(200, { drafts: [{ id: "d1" }, { id: "d2" }] }), res(200, {})]);
+const hdr = (name, value) => res(200, { message: { payload: { headers: [{ name: "Subject", value: "x" }, { name, value }] } } });
+
+test("findDraftBySession lists Proposal drafts and matches the header case-insensitively", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { drafts: [{ id: "d1" }, { id: "d2" }] }), hdr("X-Discovery-Pal-Session", "other"), hdr("x-discovery-pal-session", "abc")]);
   const g = createGoogleClient({ fetch: f, env: ENV });
-  assert.equal(await g.findDraftByMessageId("<abc@mail.x>"), "d1");
-  assert.ok(f.calls[1].url.includes("drafts?q=rfc822msgid%3Aabc%40mail.x"), f.calls[1].url);
-  assert.equal(await g.findDraftByMessageId("abc@mail.x"), null);
+  assert.equal(await g.findDraftBySession("abc"), "d2");
+  assert.ok(f.calls[1].url.includes("%22Proposal%20draft%22"), f.calls[1].url);
+  assert.ok(f.calls[1].url.includes("maxResults=50"), f.calls[1].url);
+  assert.ok(f.calls[2].url.includes("/drafts/d1?format=metadata&metadataHeaders=X-Discovery-Pal-Session"), f.calls[2].url);
+});
+
+test("findDraftBySession returns null when no header matches", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { drafts: [{ id: "d1" }, { id: "d2" }] }), hdr("X-Discovery-Pal-Session", "abcd"), res(200, { message: { payload: {} } })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  assert.equal(await g.findDraftBySession("abc"), null);
+});
+
+test("findDraftBySession returns null when the list is empty", async () => {
+  const f = fakeFetch([tokenOk(), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  assert.equal(await g.findDraftBySession("abc"), null);
+  assert.equal(f.calls.length, 2);
 });
 
 test("createDraft posts message.raw and returns id", async () => {

@@ -117,7 +117,7 @@ function makeHarness({ session = makeSession(), events = [makeEvent()], existing
       if (googleFake.listError) throw googleFake.listError;
       return events;
     },
-    async findDraftByMessageId(messageId) { calls.push(['findDraftByMessageId', messageId]); return existingDraft; },
+    async findDraftBySession(sessionId) { calls.push(['findDraftBySession', sessionId]); return existingDraft; },
     async createDraft(raw) { calls.push('createDraft'); googleFake.created.push(raw); return 'draft-new-1'; },
   };
 
@@ -162,7 +162,7 @@ test('drafts a calendar-booked session addressed to the prospect', async () => {
   assert.doesNotMatch(html, /delete before sending/);
   const [, fields] = named(h.calls, 'recordDraft')[0];
   assert.deepEqual(fields, { gmailDraftId: 'draft-new-1', calendarEventId: 'evt1', recipient: PROSPECT });
-  assert.deepEqual(named(h.calls, 'findDraftByMessageId')[0][1], '<discovery-pal-c0ffee2026@discovery-pal.app>');
+  assert.deepEqual(named(h.calls, 'findDraftBySession')[0][1], 'c0ffee2026');
   assert.equal(h.row().gmail_draft_id, 'draft-new-1');
   assertLeaseFree(h);
   assert.equal(h.alerts.length, 0);
@@ -264,7 +264,7 @@ test('second session for an already-drafted event is skipped', async () => {
   assertLeaseFree(h);
 });
 
-test('adopts an existing draft found by Message-ID', async () => {
+test('adopts an existing draft found by session header', async () => {
   const h = makeHarness({ existingDraft: 'draft-existing-9' });
   const res = await processSession(ID, h.deps);
   assert.equal(res.outcome, 'adopted');
