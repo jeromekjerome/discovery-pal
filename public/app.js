@@ -16,6 +16,8 @@ const esc = (s) => {
   return d.innerHTML.replace(/"/g, "\x26quot;").replace(/'/g, "\x26#39;");
 };
 const usd = (n) => "$" + Number(n || 0).toLocaleString("en-US");
+// Draft retries exhausted without a Gmail draft: the owner has to act.
+const needsAttention = (s) => Number(s.attempts) >= 5 && !s.gmail_draft_id;
 
 async function fetchJson(url, opts) {
   const res = await fetch(url, opts);
@@ -33,7 +35,7 @@ async function loadSessions() {
     }
     $("sessionList").innerHTML = sessions.map((s) => `
       <div class="session-item ${s.conversation_id === activeId ? "active" : ""}" data-id="${esc(s.conversation_id)}">
-        <div class="row-between"><strong>${esc(s.conversation_id.slice(0, 14))}</strong><span class="pill">${esc(s.status)}</span></div>
+        <div class="row-between"><strong>${esc(s.conversation_id.slice(0, 14))}</strong><span>${needsAttention(s) ? '<span class="pill pill-warn" title="Draft retries exhausted; see the session for the last error">needs attention</span> ' : ""}<span class="pill">${esc(s.status)}</span></span></div>
         <div class="sub">${new Date(s.updated_at).toLocaleString()}</div>
       </div>`).join("");
     document.querySelectorAll(".session-item").forEach((el) => el.addEventListener("click", () => selectSession(el.dataset.id)));
