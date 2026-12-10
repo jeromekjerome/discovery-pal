@@ -1,0 +1,118 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createGoogleClient, googleConfigured, GoogleAuthError } from "../lib/google.js";
+
+const ENV = { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csec", GOOGLE_REFRESH_TOKEN: "rtok" };
+
+function res(status, body) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return { ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text) };
+}
+
+// handlers: array of responses (or functions) consumed in order
+function fakeFetch(handlers) {
+  const calls = [];
+  const fn = async (url, opts = {}) => {
+    calls.push({ url: String(url), opts });
+    const h = handlers.shift();
+    if (!h) throw new Error("unexpected fetch " + url);
+    return typeof h === "function" ? h(url, opts) : h;
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+const tokenOk = () => res(200, { access_token: "at-1", expires_in: 3600 });
+
+test("googleConfigured requires all three vars", () => {
+  assert.equal(googleConfigured(ENV), true);
+  assert.equal(googleConfigured({ ...ENV, GOOGLE_REFRESH_TOKEN: "" }), false);
+  assert.equal(googleConfigured({}), false);
+});
+
+test("refreshes token with client credentials", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { items: [] })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.listEventsAround(new Date("2026-01-01T12:00:00Z"), 30);
+  const t = f.calls[0];
+  assert.equal(t.url, "https://oauth2.googleapis.com/token");
+  assert.equal(t.opts.method, "POST");
+  const body = new URLSearchParams(t.opts.body);
+  assert.equal(body.get("grant_type"), "refresh_token");
+  assert.equal(body.get("client_id"), "cid");
+  assert.equal(body.get("client_secret"), "csec");
+  assert.equal(body.get("refresh_token"), "rtok");
+  assert.equal(f.calls[1].opts.headers.Authorization, "Bearer at-1");
+});
+
+test("access token is cached across calls", async () => {
+  const f = fakeFetch([tokenOk(), res(200, {}), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.listEventsAround(new Date(), 30);
+  await g.findDraftByMessageId("abc");
+  assert.equal(f.calls.filter((c) => c.url.includes("oauth2")).length, 1);
+});
+
+test("invalid_grant throws GoogleAuthError", async () => {
+  const f = fakeFetch([res(400, { error: "invalid_grant" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await assert.rejects(() => g.createDraft("x"), GoogleAuthError);
+});
+
+test("401 refreshes once and retries; second 401 throws GoogleAuthError", async () => {
+  const f = fakeFetch([tokenOk(), res(401, "no"), tokenOk(), res(200, { items: [{ id: "e1" }] })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  const items = await g.listEventsAround(new Date(), 30);
+  assert.deepEqual(items, [{ id: "e1" }]);
+
+  const f2 = fakeFetch([tokenOk(), res(401, "no"), tokenOk(), res(401, "still no")]);
+  const g2 = createGoogleClient({ fetch: f2, env: ENV });
+  await assert.rejects(() => g2.listEventsAround(new Date(), 30), GoogleAuthError);
+});
+
+test("listEventsAround queries primary calendar with singleEvents and window", async () => {
+  const f = fakeFetch([tokenOk(), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  const items = await g.listEventsAround(new Date("2026-01-01T12:00:00Z"), 30);
+  assert.deepEqual(items, []);
+  const u = new URL(f.calls[1].url);
+  assert.ok(u.pathname.endsWith("calendars/primary/events"));
+  assert.equal(u.searchParams.get("singleEvents"), "true");
+  assert.equal(u.searchParams.get("orderBy"), "startTime");
+  assert.equal(u.searchParams.get("maxResults"), "50");
+  assert.equal(u.searchParams.get("timeMin"), "2026-01-01T11:30:00.000Z");
+  assert.equal(u.searchParams.get("timeMax"), "2026-01-01T12:30:00.000Z");
+});
+
+test("findDraftByMessageId uses rfc822msgid query", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { drafts: [{ id: "d1" }, { id: "d2" }] }), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  assert.equal(await g.findDraftByMessageId("<abc@mail.x>"), "d1");
+  assert.ok(f.calls[1].url.includes("drafts?q=rfc822msgid%3Aabc%40mail.x"), f.calls[1].url);
+  assert.equal(await g.findDraftByMessageId("abc@mail.x"), null);
+});
+
+test("createDraft posts message.raw and returns id", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { id: "draft-9" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  assert.equal(await g.createDraft("RAWDATA"), "draft-9");
+  const c = f.calls[1];
+  assert.equal(c.url, "https://gmail.googleapis.com/gmail/v1/users/me/drafts");
+  assert.equal(c.opts.method, "POST");
+  assert.deepEqual(JSON.parse(c.opts.body), { message: { raw: "RAWDATA" } });
+});
+
+test("non-2xx other than auth throws Error with status and body", async () => {
+  const f = fakeFetch([tokenOk(), res(500, "boom ".repeat(200))]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await assert.rejects(
+    () => g.createDraft("x"),
+    (e) => {
+      assert.ok(!(e instanceof GoogleAuthError));
+      assert.match(e.message, /500/);
+      assert.match(e.message, /boom/);
+      assert.ok(e.message.length < 700);
+      return true;
+    },
+  );
+});
