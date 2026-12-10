@@ -447,3 +447,76 @@ test('sendAlert never throws and skips fetch without config', async () => {
     console.error = orig;
   }
 });
+
+// ---------------------------------------------------------------------------
+// Review fixes: config-disabled runs refund; unrecorded draft on failure
+// ---------------------------------------------------------------------------
+
+test('config-disabled runs refund the attempt and stay draftable once config is fixed', async () => {
+  const h = makeHarness({ google: false, session: makeSession({ proposal_json: PROPOSAL_JSON, roi_metrics: ROI, proposal_markdown: '# P' }) });
+  for (let i = 0; i < 6; i++) {
+    const r = await processSession(ID, h.deps);
+    assert.equal(r.outcome, 'proposal_only');
+  }
+  assert.equal(h.row().attempts, 0);
+  assert.equal(named(h.calls, 'generateProposal').length, 0);
+  assert.equal(named(h.calls, 'releaseLease').length, 0);
+  assert.equal(named(h.calls, 'markSkipped').length, 0);
+  assertLeaseFree(h);
+
+  h.deps.google = h.google;
+  const r = await processSession(ID, h.deps);
+  assert.equal(r.outcome, 'drafted');
+});
+
+test('config-disabled run that generates a proposal successfully also refunds', async () => {
+  for (const config of [{ startAt: null }, { palEmail: '' }]) {
+    const h = makeHarness({ config });
+    const r = await processSession(ID, h.deps);
+    assert.equal(r.outcome, 'proposal_only');
+    assert.equal(named(h.calls, 'generateProposal').length, 1);
+    assert.equal(h.row().attempts, 0);
+    assertLeaseFree(h);
+  }
+});
+
+test('config-disabled proposal failure is still counted', async () => {
+  const h = makeHarness({ google: false });
+  h.gen.error = new Error('claude down');
+  const r = await processSession(ID, h.deps);
+  assert.equal(r.outcome, 'failed');
+  assert.equal(h.row().attempts, 1);
+  assert.deepEqual(named(h.calls, 'releaseLease'), [['releaseLease', 'claude down']]);
+  assert.equal(named(h.calls, 'refundAttempt').length, 0);
+});
+
+test('empty palEmail disables drafting without marking skipped', async () => {
+  const h = makeHarness({ config: { palEmail: '' } });
+  const r = await processSession(ID, h.deps);
+  assert.equal(r.outcome, 'proposal_only');
+  assert.equal(named(h.calls, 'markSkipped').length, 0);
+  assert.equal(named(h.calls, 'listEventsAround').length, 0);
+  assert.equal(h.row().draft_skipped_reason, null);
+});
+
+test('recordDraft throwing after createDraft alerts about the unrecorded draft', async () => {
+  const h = makeHarness();
+  h.db.recordDraft = async () => { throw new Error('connection reset'); };
+  const r = await processSession(ID, h.deps);
+  assert.equal(r.outcome, 'failed');
+  assert.equal(h.alerts.length, 1);
+  assert.match(h.alerts[0].text, new RegExp(ID));
+  assert.match(h.alerts[0].text, /draft-new-1/);
+  assert.match(h.row().last_error, /connection reset/);
+  assert.match(h.row().last_error, /draft-new-1/);
+  assertLeaseFree(h);
+});
+
+test('duplicate alert is not repeated when event_conflict handling then fails', async () => {
+  const h = makeHarness();
+  h.db.recordOverride = 'event_conflict';
+  h.db.markSkipped = async () => { throw new Error('db blip'); };
+  const r = await processSession(ID, h.deps);
+  assert.equal(r.outcome, 'failed');
+  assert.equal(h.alerts.length, 1);
+});
