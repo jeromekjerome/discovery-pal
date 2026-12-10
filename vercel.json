@@ -1,6 +1,7 @@
 {
   "functions": {
-    "api/generate-proposal.js": { "maxDuration": 60 },
-    "api/webhooks/tavus.js": { "maxDuration": 60 }
+    "api/generate-proposal.js": { "maxDuration": 300 },
+    "api/webhooks/tavus.js": { "maxDuration": 300 },
+    "api/cron/sweep-drafts.js": { "maxDuration": 300 }
   }
 }

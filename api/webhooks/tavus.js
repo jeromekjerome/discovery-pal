@@ -1,5 +1,5 @@
 ﻿import { ensureSession, recordWebhookEvent, savePerceptionAnalysis, saveTranscript, updateSessionStatus } from "../../lib/db.js";
-import { generateProposalForSession } from "../../lib/proposal.js";
+import { processSession } from "../../lib/pipeline.js";
 import { buildEventId, verifyTavusSignature } from "../../lib/webhook-auth.js";
 
 export async function POST(request) {
@@ -17,13 +17,17 @@ export async function POST(request) {
   if (!inserted) return Response.json({ ok: true, duplicate: true, event_id: eventId });
 
   let proposalGenerated = false;
+  let draftOutcome = null;
   if (conversationId) {
     await ensureSession(conversationId);
     if (eventType === "application.transcription_ready") {
       await saveTranscript(conversationId, payload.properties?.transcript ?? payload.transcript ?? []);
       if (process.env.ANTHROPIC_API_KEY) {
-        try { await generateProposalForSession(conversationId); proposalGenerated = true; }
-        catch (err) { console.error("Auto-proposal failed:", err.message); }
+        try {
+          const result = await processSession(conversationId);
+          draftOutcome = result.outcome;
+          proposalGenerated = !["failed", "busy", "skipped"].includes(result.outcome);
+        } catch (err) { console.error("Draft pipeline failed:", err.message); }
       }
     } else if (eventType === "application.perception_analysis") {
       await savePerceptionAnalysis(conversationId, payload.properties?.analysis ?? payload.properties ?? payload);
@@ -31,5 +35,5 @@ export async function POST(request) {
       await updateSessionStatus(conversationId, "ended");
     }
   }
-  return Response.json({ ok: true, event_id: eventId, event_type: eventType, proposal_generated: proposalGenerated });
+  return Response.json({ ok: true, event_id: eventId, event_type: eventType, proposal_generated: proposalGenerated, draft_outcome: draftOutcome });
 }

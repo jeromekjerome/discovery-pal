@@ -54,7 +54,7 @@ function syncVideoPanel(url) {
 function renderSession(s) {
   currentSession = s;
   $("activeTitle").textContent = `Session ${s.conversation_id}`;
-  $("activeMeta").textContent = `Status: ${s.status} • Updated ${new Date(s.updated_at).toLocaleTimeString()}`;
+  $("activeMeta").textContent = `Status: ${s.status} • Updated ${new Date(s.updated_at).toLocaleTimeString()}${s.last_error || s.draft_skipped_reason ? ` • ${s.last_error || s.draft_skipped_reason}` : ""}`;
   $("liveBadge").textContent = s.status;
   $("genBtn").disabled = false;
   $("regenBtn").disabled = !s.proposal_markdown;
@@ -87,7 +87,7 @@ async function selectSession(id) {
     const { session } = await fetchJson(`/api/sessions?id=${encodeURIComponent(id)}`);
     renderSession(session);
     document.querySelectorAll(".session-item").forEach((el) => el.classList.toggle("active", el.dataset.id === id));
-    if (session.status !== "proposal_ready") pollTimer = setInterval(() => refreshActive(), 4000);
+    if (!["proposal_ready", "draft_ready"].includes(session.status)) pollTimer = setInterval(() => refreshActive(), 4000);
   } catch (err) {
     $("activeMeta").textContent = err.message;
   }
@@ -98,7 +98,7 @@ async function refreshActive() {
   try {
     const { session } = await fetchJson(`/api/sessions?id=${encodeURIComponent(activeId)}`);
     renderSession(session);
-    if (session.status === "proposal_ready") clearInterval(pollTimer);
+    if (["proposal_ready", "draft_ready"].includes(session.status)) clearInterval(pollTimer);
   } catch {}
 }
 
