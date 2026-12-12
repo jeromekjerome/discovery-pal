@@ -1,11 +1,11 @@
-// One-time Google consent for Gmail drafts + Calendar read.
+// One-time Google consent for Gmail drafts + Calendar event edits (adding the PAL).
 // Usage: node --env-file=.env scripts/google-auth.mjs
 // Prints GOOGLE_REFRESH_TOKEN=... once. Never prints the client secret or access token.
 
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 
-const SCOPES = 'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.readonly';
+const SCOPES = 'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const TIMEOUT_MS = 5 * 60 * 1000;

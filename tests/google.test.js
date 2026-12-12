@@ -203,3 +203,44 @@ test("sendToSelf cannot be header-injected via subject", async () => {
   assert.doesNotMatch(headers, /^Bcc:/im);
   assert.equal(headers.split("\r\n").filter((l) => /^Subject:/.test(l)).length, 1);
 });
+
+test("patchEventAttendees sends PATCH with only attendees and sendUpdates=all", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { id: "ev1" })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  const attendees = [{ email: "a@x.com", self: true }, { email: "pal@x.com" }];
+  await g.patchEventAttendees("ev1", attendees);
+  const c = f.calls[1];
+  assert.equal(c.opts.method, "PATCH");
+  assert.ok(c.url.endsWith("/calendars/primary/events/ev1?sendUpdates=all"), c.url);
+  const body = JSON.parse(c.opts.body);
+  assert.deepEqual(Object.keys(body), ["attendees"]);
+  assert.deepEqual(body.attendees, attendees);
+  assert.equal(c.opts.headers["Content-Type"], "application/json");
+});
+
+test("patchEventAttendees URL-encodes the event id", async () => {
+  const f = fakeFetch([tokenOk(), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.patchEventAttendees("a/b c", []);
+  assert.ok(f.calls[1].url.includes("/events/a%2Fb%20c?sendUpdates=all"), f.calls[1].url);
+});
+
+test("patchEventAttendees rejects with GoogleAuthError on insufficient scope", async () => {
+  const f = fakeFetch([tokenOk(), res(403, { error: { code: 403, errors: [{ reason: "insufficientPermissions" }], message: "Request had insufficient authentication scopes." } })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await assert.rejects(() => g.patchEventAttendees("ev1", []), GoogleAuthError);
+});
+
+test("listUpcomingEvents queries from..from+days with singleEvents", async () => {
+  const f = fakeFetch([tokenOk(), res(200, { items: [{ id: "e1" }] })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  const items = await g.listUpcomingEvents(new Date("2026-01-01T12:00:00Z"), 14);
+  assert.deepEqual(items, [{ id: "e1" }]);
+  const u = new URL(f.calls[1].url);
+  assert.ok(u.pathname.endsWith("calendars/primary/events"));
+  assert.equal(u.searchParams.get("timeMin"), "2026-01-01T12:00:00.000Z");
+  assert.equal(u.searchParams.get("timeMax"), "2026-01-15T12:00:00.000Z");
+  assert.equal(u.searchParams.get("singleEvents"), "true");
+  assert.equal(u.searchParams.get("orderBy"), "startTime");
+  assert.equal(u.searchParams.get("maxResults"), "100");
+});
