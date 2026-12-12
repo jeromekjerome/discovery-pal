@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isDiscoveryBooking, hasPal, attendeesWithPal } from "../lib/invite.js";
+import { isDiscoveryBooking, hasPal, attendeesWithPal, inviteUpcoming } from "../lib/invite.js";
+import { GoogleAuthError } from "../lib/google.js";
 
 const FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/calendly-event.json", import.meta.url), "utf8"));
 const PAL = "dewald-discovery@tavusinvite.com";
@@ -90,4 +91,150 @@ test("attendeesWithPal appends the PAL and leaves existing attendees unchanged",
   assert.equal(out.length, FIXTURE.attendees.length + 1);
   assert.deepEqual(out.slice(0, -1), FIXTURE.attendees);
   assert.deepEqual(out.at(-1), { email: PAL });
+});
+
+// ---- inviteUpcoming (orchestrator) ----
+
+const NOW = new Date(START.getTime() - HOUR);
+const ENV = { DISCOVERY_PAL_INVITE_EMAIL: PAL };
+const booking = (id, patch = {}) => ev({ id, ...patch });
+
+function fakeGoogle(events, patchImpl = async () => ({})) {
+  const g = {
+    listCalls: [],
+    patches: [],
+    async listUpcomingEvents(from, days) {
+      g.listCalls.push({ from, days });
+      return events;
+    },
+    async patchEventAttendees(id, attendees) {
+      g.patches.push({ id, attendees });
+      return patchImpl(id, attendees);
+    },
+  };
+  return g;
+}
+
+function harness({ events, patchImpl, env = ENV, claim = true } = {}) {
+  const google = fakeGoogle(events, patchImpl);
+  const claims = [];
+  const alerts = [];
+  const run = () =>
+    inviteUpcoming({
+      google,
+      env,
+      now: () => NOW,
+      claimDailyAlert: async (k) => { claims.push(k); return claim; },
+      alert: async (msg, ctx) => { alerts.push({ msg, ctx }); },
+    });
+  return { google, claims, alerts, run };
+}
+
+test("inviteUpcoming patches every matching booking that lacks the PAL", async () => {
+  const h = harness({ events: [booking("a"), booking("b")] });
+  const r = await h.run();
+  assert.deepEqual(h.google.patches.map((p) => p.id), ["a", "b"]);
+  assert.deepEqual(r.invited, ["a", "b"]);
+  assert.equal(r.inviteErrors, 0);
+  assert.equal(r.scopeMissing, false);
+  assert.deepEqual(h.google.patches[0].attendees, attendeesWithPal(FIXTURE, PAL));
+  assert.equal(h.google.listCalls[0].days, 14);
+  assert.equal(h.google.listCalls[0].from.getTime(), NOW.getTime());
+});
+
+test("inviteUpcoming does not patch a booking that already has the PAL", async () => {
+  const withPal = booking("a", { attendees: [...FIXTURE.attendees, { email: PAL.toUpperCase(), displayName: "PAL" }] });
+  const h = harness({ events: [withPal] });
+  const r = await h.run();
+  assert.equal(h.google.patches.length, 0);
+  assert.deepEqual(r.invited, []);
+  assert.equal(r.skipped, 1);
+});
+
+test("inviteUpcoming does not patch non-matching events", async () => {
+  const h = harness({ events: [booking("x", { description: "team lunch" })] });
+  const r = await h.run();
+  assert.equal(h.google.patches.length, 0);
+  assert.equal(r.skipped, 1);
+});
+
+test("inviteUpcoming: one failing PATCH does not stop the others", async () => {
+  const h = harness({
+    events: [booking("a"), booking("b")],
+    patchImpl: async (id) => { if (id === "a") throw new Error("500"); return {}; },
+  });
+  const r = await h.run();
+  assert.deepEqual(h.google.patches.map((p) => p.id), ["a", "b"]);
+  assert.deepEqual(r.invited, ["b"]);
+  assert.equal(r.inviteErrors, 1);
+  assert.equal(r.scopeMissing, false);
+});
+
+test("inviteUpcoming: missing write scope stops PATCHes, claims and sends the daily alert", async () => {
+  const h = harness({
+    events: [booking("a"), booking("b")],
+    patchImpl: async () => { throw new GoogleAuthError("403 insufficient scope"); },
+  });
+  const r = await h.run();
+  assert.equal(h.google.patches.length, 1);
+  assert.equal(r.scopeMissing, true);
+  assert.deepEqual(r.invited, []);
+  assert.deepEqual(h.claims, ["calendar-write-scope"]);
+  assert.equal(h.alerts.length, 1);
+  assert.equal(h.alerts[0].msg.subject, "Calendar write access missing: PAL not added to bookings");
+  assert.match(h.alerts[0].msg.text, /node --env-file=\.env scripts\/google-auth\.mjs/);
+  assert.match(h.alerts[0].msg.text, /GOOGLE_REFRESH_TOKEN/);
+  assert.match(h.alerts[0].msg.text, /Vercel/);
+  assert.equal(h.alerts[0].ctx.google, h.google);
+});
+
+test("inviteUpcoming: no alert when today's alert was already claimed", async () => {
+  const h = harness({
+    events: [booking("a")],
+    patchImpl: async () => { throw new GoogleAuthError("scope"); },
+    claim: false,
+  });
+  const r = await h.run();
+  assert.equal(r.scopeMissing, true);
+  assert.deepEqual(h.claims, ["calendar-write-scope"]);
+  assert.equal(h.alerts.length, 0);
+});
+
+test("inviteUpcoming: GoogleAuthError while listing reports scopeMissing and never throws", async () => {
+  const h = harness({ events: [] });
+  h.google.listUpcomingEvents = async () => { throw new GoogleAuthError("invalid_grant"); };
+  const r = await h.run();
+  assert.equal(r.scopeMissing, true);
+  assert.equal(h.alerts.length, 1);
+});
+
+test("inviteUpcoming: other list failure counts as an error and never throws", async () => {
+  const h = harness({ events: [] });
+  h.google.listUpcomingEvents = async () => { throw new Error("503"); };
+  const r = await h.run();
+  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 1, scopeMissing: false });
+});
+
+test("inviteUpcoming: a failing claim or alert does not throw", async () => {
+  const google = fakeGoogle([booking("a")], async () => { throw new GoogleAuthError("scope"); });
+  const r = await inviteUpcoming({
+    google, env: ENV, now: () => NOW,
+    claimDailyAlert: async () => { throw new Error("db down"); },
+    alert: async () => {},
+  });
+  assert.equal(r.scopeMissing, true);
+});
+
+test("inviteUpcoming: without DISCOVERY_PAL_INVITE_EMAIL does nothing", async () => {
+  const h = harness({ events: [booking("a")], env: {} });
+  const r = await h.run();
+  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 0, scopeMissing: false });
+  assert.equal(h.google.listCalls.length, 0);
+});
+
+test("inviteUpcoming: DISCOVERY_EVENT_TYPE_NAME overrides the default type name", async () => {
+  const consult = booking("c", { description: FIXTURE.description.replace("Event Name\nAI Workflow Discovery", "Event Name\nConsultation") });
+  const h = harness({ events: [booking("a"), consult], env: { ...ENV, DISCOVERY_EVENT_TYPE_NAME: "Consultation" } });
+  const r = await h.run();
+  assert.deepEqual(r.invited, ["c"]);
 });
