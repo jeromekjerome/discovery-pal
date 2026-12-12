@@ -65,8 +65,8 @@
 - `isDiscoveryBooking(event, { eventTypeName, palEmail, now: Date, lookaheadDays = 14 }) -> boolean`. True only if all of these hold:
   - `status !== 'cancelled'`;
   - `start.dateTime` exists, is ≥ now and ≤ now + lookaheadDays;
-  - `summary` includes `eventTypeName`;
-  - `description` includes `CALENDLY_MARKER`;
+  - the description's `Event Name` line equals `eventTypeName` (Calendly's summary is "<invitee> and <host>", it does not carry the type name — Task 0 finding);
+  - `description` includes `CALENDLY_MARKER` = `calendly.com/cancellations/`;
   - `conferenceData` exists;
   - there's ≥ 1 attendee that is not `self`, not `resource`, and not `palEmail`.
 - `hasPal(event, palEmail) -> boolean`: case-insensitive check on `attendees[].email`.
@@ -78,14 +78,14 @@
   - false when start is in the past.
   - false when start is more than 14 days out.
   - false for an all-day event (`start.date` only).
-  - false when the summary lacks the type name.
+  - false when the description's Event Name line is a different type (or only the summary has the type name).
   - false when the description lacks the marker (Review Focus 1).
   - false without `conferenceData`.
   - false when the only attendees are self plus the PAL (Review Focus 4).
   - `hasPal` is true for `DEWALD-Discovery@TavusInvite.com` with a displayName (Review Focus 2).
   - `attendeesWithPal(fixture).length === fixture.attendees.length + 1`, and existing entries are deep-equal, unchanged.
 - [ ] **Step 2:** Run `node --test tests/invite.test.js`. Expect FAIL (module missing).
-- [ ] **Step 3:** Implement, with `const CALENDLY_MARKER = '<value from Task 0>'`.
+- [ ] **Step 3:** Implement, with `const CALENDLY_MARKER = 'calendly.com/cancellations/'`.
 - [ ] **Step 4:** Run `npm test`. Expect all to pass.
 - [ ] **Step 5:** Commit `feat: match Calendly discovery bookings that need the PAL`.
 

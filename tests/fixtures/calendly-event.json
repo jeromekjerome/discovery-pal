@@ -1,0 +1,72 @@
+{
+  "kind": "calendar#event",
+  "etag": "\"3000000000000000\"",
+  "id": "fakeeventid0001",
+  "status": "confirmed",
+  "created": "2026-12-12T17:09:14.000Z",
+  "updated": "2026-12-12T17:09:16.274Z",
+  "summary": "Pat Prospect and AI Strategies NYC",
+  "description": "Event Name\nAI Workflow Discovery\n\nLocation: This is a Google Meet web conference.\nYou can join this meeting from your computer, tablet, or smartphone.\nhttps://calendly.com/events/00000000-0000-0000-0000-000000000002/google_meet\n\nCompany: Test Co\n\nNeed to make changes to this event?\nCancel: https://calendly.com/cancellations/00000000-0000-0000-0000-000000000001\nReschedule: https://calendly.com/reschedulings/00000000-0000-0000-0000-000000000001\n\nPowered by Calendly.com\n",
+  "location": "Google Meet (instructions in description)",
+  "creator": {
+    "email": "owner@example.com",
+    "self": true
+  },
+  "organizer": {
+    "email": "owner@example.com",
+    "self": true
+  },
+  "start": {
+    "dateTime": "2026-12-15T12:00:00-05:00",
+    "timeZone": "America/New_York"
+  },
+  "end": {
+    "dateTime": "2026-12-15T12:30:00-05:00",
+    "timeZone": "America/New_York"
+  },
+  "iCalUID": "fakeeventid0001@google.com",
+  "sequence": 0,
+  "attendees": [
+    {
+      "email": "prospect@example.com",
+      "responseStatus": "needsAction"
+    },
+    {
+      "email": "owner@example.com",
+      "organizer": true,
+      "self": true,
+      "responseStatus": "accepted"
+    }
+  ],
+  "hangoutLink": "https://meet.google.com/abc-defg-hij",
+  "conferenceData": {
+    "createRequest": {
+      "requestId": "00000000-0000-0000-0000-000000000003",
+      "conferenceSolutionKey": {
+        "type": "hangoutsMeet"
+      },
+      "status": {
+        "statusCode": "success"
+      }
+    },
+    "entryPoints": [
+      {
+        "entryPointType": "video",
+        "uri": "https://meet.google.com/abc-defg-hij",
+        "label": "meet.google.com/abc-defg-hij"
+      }
+    ],
+    "conferenceSolution": {
+      "key": {
+        "type": "hangoutsMeet"
+      },
+      "name": "Google Meet",
+      "iconUri": "https://fonts.gstatic.com/s/i/productlogos/meet_2020q4/v6/web-512dp/logo_meet_2020q4_color_2x_web_512dp.png"
+    },
+    "conferenceId": "abc-defg-hij"
+  },
+  "reminders": {
+    "useDefault": true
+  },
+  "eventType": "default"
+}
