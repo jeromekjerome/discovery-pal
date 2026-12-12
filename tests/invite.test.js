@@ -1,0 +1,93 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { isDiscoveryBooking, hasPal, attendeesWithPal } from "../lib/invite.js";
+
+const FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/calendly-event.json", import.meta.url), "utf8"));
+const PAL = "dewald-discovery@tavusinvite.com";
+const TYPE = "AI Workflow Discovery";
+const START = new Date(FIXTURE.start.dateTime);
+const HOUR = 60 * 60 * 1000;
+
+const ev = (patch = {}) => ({ ...structuredClone(FIXTURE), ...patch });
+const opts = (o = {}) => ({ eventTypeName: TYPE, palEmail: PAL, now: new Date(START.getTime() - HOUR), ...o });
+
+test("isDiscoveryBooking: real Calendly booking matches an hour before start", () => {
+  assert.equal(isDiscoveryBooking(ev(), opts()), true);
+});
+
+test("isDiscoveryBooking: cancelled event is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev({ status: "cancelled" }), opts()), false);
+});
+
+test("isDiscoveryBooking: event already started is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev(), opts({ now: new Date(START.getTime() + 60_000) })), false);
+});
+
+test("isDiscoveryBooking: event more than 14 days out is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev(), opts({ now: new Date(START.getTime() - 15 * 24 * HOUR) })), false);
+});
+
+test("isDiscoveryBooking: all-day event is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev({ start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }), opts()), false);
+});
+
+test("isDiscoveryBooking: a different Calendly event type is skipped", () => {
+  const e = ev({ description: FIXTURE.description.replace("Event Name\nAI Workflow Discovery", "Event Name\nConsultation") });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: an event type whose name only starts with the type name is skipped", () => {
+  const e = ev({ description: FIXTURE.description.replace("Event Name\nAI Workflow Discovery", "Event Name\nAI Workflow Discovery Followup") });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: hand-made event with the type name in title and description but no Calendly marker is skipped", () => {
+  const e = ev({ summary: "AI Workflow Discovery — prep", description: "Event Name\nAI Workflow Discovery\n\nprep notes" });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: Google HTML-rewritten description still matches", () => {
+  const html = FIXTURE.description.replace(/\n/g, "<br>").replace("Event Name", "<b>Event Name</b>");
+  assert.equal(isDiscoveryBooking(ev({ description: html }), opts()), true);
+});
+
+test("isDiscoveryBooking: CRLF description still matches", () => {
+  assert.equal(isDiscoveryBooking(ev({ description: FIXTURE.description.replace(/\n/g, "\r\n") }), opts()), true);
+});
+
+test("isDiscoveryBooking: no conferenceData is skipped", () => {
+  const e = ev();
+  delete e.conferenceData;
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: only self and the PAL as attendees is skipped", () => {
+  const e = ev({ attendees: [{ email: "owner@example.com", self: true, organizer: true }, { email: PAL }] });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: resource-only extra attendee is skipped", () => {
+  const e = ev({ attendees: [{ email: "owner@example.com", self: true }, { email: "room@resource.calendar.google.com", resource: true }] });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: missing description is skipped without throwing", () => {
+  const e = ev();
+  delete e.description;
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("hasPal is case-insensitive and ignores displayName", () => {
+  const e = ev({ attendees: [...FIXTURE.attendees, { email: "DEWALD-Discovery@TavusInvite.com", displayName: "Dewald" }] });
+  assert.equal(hasPal(e, PAL), true);
+  assert.equal(hasPal(ev(), PAL), false);
+  assert.equal(hasPal(ev({ attendees: undefined }), PAL), false);
+});
+
+test("attendeesWithPal appends the PAL and leaves existing attendees unchanged", () => {
+  const out = attendeesWithPal(ev(), PAL);
+  assert.equal(out.length, FIXTURE.attendees.length + 1);
+  assert.deepEqual(out.slice(0, -1), FIXTURE.attendees);
+  assert.deepEqual(out.at(-1), { email: PAL });
+});
