@@ -102,13 +102,23 @@ After each calendar-booked discovery call, Discovery PAL creates an unsent Gmail
 1. **Google Cloud:** create a project named `discovery-pal` and enable the Gmail API and the Google Calendar API.
 2. **Consent screen:** set the user type to External and publish it **In production**. In Testing mode refresh tokens expire after 7 days. Expect a one-time "Google hasn't verified this app" warning at consent; choose Advanced, then continue.
 3. **OAuth client:** create a Desktop app OAuth client. Put its ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-4. **Refresh token:** run `node --env-file=.env scripts/google-auth.mjs`, open the printed URL, approve with both permission boxes ticked, and copy the printed `GOOGLE_REFRESH_TOKEN=...`. The scopes are `gmail.compose` and `calendar.readonly` only; the script refuses to print a token that is missing either.
+4. **Refresh token:** run `node --env-file=.env scripts/google-auth.mjs`, open the printed URL, approve with both permission boxes ticked, and copy the printed `GOOGLE_REFRESH_TOKEN=...`. The scopes are `gmail.compose` and `calendar.events` only (calendar write access is needed to add the PAL to Calendly bookings); the script refuses to print a token that is missing either.
 5. **Alerts:** failure alerts are emailed from your Gmail to itself using the same Google sign-in, so no extra service is needed.
 6. **Database (do this first, before any push or deploy):** run `node --env-file=.env scripts/init-db.mjs` against production. The migration is additive and safe for the running code, but the new code reads and writes the new columns, so deploying first breaks the dashboard and the webhooks.
 7. **Vercel env vars:** set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `DISCOVERY_PAL_INVITE_EMAIL`, `DRAFT_EXCLUDE_EMAILS`, `CRON_SECRET`, and `DRAFTS_START_AT`. Set `DRAFTS_START_AT` to the deploy time as an ISO timestamp (for example `2026-12-10T15:00:00Z`); sessions created earlier are never drafted.
 8. **Deploy:** only after step 6, push to `main` (Vercel deploys). `vercel.json` bundles `config/` (the email signature) with the webhook and sweep functions.
 9. **Sweep schedule:** the Hobby plan only allows a daily Vercel cron, so there is no Vercel cron for this. Create a free job at cron-job.org that calls `https://<APP_BASE_URL>/api/cron/sweep-drafts` every 15 minutes with the header `Authorization: Bearer <CRON_SECRET>` (GET or POST). A sweep can take minutes: it stops starting new sessions after 120 seconds (reported as `deferred` and picked up by the next run), but a session already running may take up to the 300-second limit. Set the job's request timeout to the maximum and check its auto-disable-on-failure setting. The sweep also emails the retry-limit alert for sessions whose last attempt was cut off before it could alert (reported as `alerted`).
 10. **Verify:** confirm a real draft for a test call is addressed to the other attendee and ends with your signature, and send one to yourself to check the headers the recipient receives.
+
+### Calendly booking
+
+Prospects book through one Calendly link: **https://calendly.com/jwd-jwd/ai-workflow-discovery** (event type "AI Workflow Discovery": 30 min, Google Meet, one-on-one; questions "Company" (required) and "What would you most like to automate?"). Calendly adds the booking to the owner's Google Calendar; it cannot add a fixed extra guest itself.
+
+Every 15-minute sweep then adds the discovery PAL (`DISCOVERY_PAL_INVITE_EMAIL`) as an attendee to each upcoming booking of that type in the next 14 days that lacks it, with `sendUpdates=all` so the PAL gets its invitation (the prospect gets one "updated invitation" email). Only the attendee list changes. It runs whenever Google is configured and `DISCOVERY_PAL_INVITE_EMAIL` is set, even if `DRAFTS_START_AT` is not; the sweep reports it as `invites: { invited, skipped, inviteErrors, scopeMissing }`.
+
+- **Which events:** Calendly titles events "<invitee> and <host>", so a booking is recognised by its description: it must contain a Calendly cancellation link and an `Event Name` line equal to `DISCOVERY_EVENT_TYPE_NAME` (default `AI Workflow Discovery`). Hand-made events, other event types, cancelled, all-day and already-started events are never touched.
+- **Minimum notice:** keep Calendly's minimum scheduling notice at 60 minutes or more, so a sweep always runs before the call starts.
+- **After deploying this code:** re-run `node --env-file=.env scripts/google-auth.mjs`, then put the new `GOOGLE_REFRESH_TOKEN` in `.env` and Vercel and redeploy. Until then the sweep reports `scopeMissing: true`, emails one alert a day, and drafting keeps working.
 
 ### Dry run
 

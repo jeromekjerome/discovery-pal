@@ -6,8 +6,10 @@ import { alertExhaustedSession, exhaustionAlert } from "../lib/pipeline.js";
 const req = (token, method = "GET") =>
   new Request("http://localhost/api/cron/sweep-drafts", { method, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
+const INVITES = { invited: ["ev1"], skipped: 2, inviteErrors: 0, scopeMissing: false };
+
 function build(env, overrides = {}) {
-  const calls = { list: [], process: [], deps: 0, exhaustedList: [], exhaustedAlert: [] };
+  const calls = { list: [], process: [], deps: 0, exhaustedList: [], exhaustedAlert: [], invite: 0 };
   const handler = createSweepHandler({
     env: () => env,
     listCandidates: async (a) => { calls.list.push(a); return ["c1", "c2"]; },
@@ -15,6 +17,7 @@ function build(env, overrides = {}) {
     processSession: async (id, deps) => { calls.process.push([id, deps]); return id === "c1" ? { outcome: "drafted" } : { outcome: "skipped", reason: "no_email" }; },
     listExhausted: async (a) => { calls.exhaustedList.push(a); return []; },
     alertExhausted: async (row, deps) => { calls.exhaustedAlert.push([row, deps]); },
+    invite: async () => { calls.invite += 1; return INVITES; },
     ...overrides,
   });
   return { handler, calls };
@@ -29,6 +32,7 @@ test("401 without bearer, with wrong bearer, and when CRON_SECRET unset", async 
   assert.equal((await unset.handler(req("anything"))).status, 401);
   assert.equal((await unset.handler(req(""))).status, 401);
   assert.equal(calls.list.length, 0);
+  assert.equal(calls.invite + unset.calls.invite, 0, "unauthorized requests never run invites");
 });
 
 test("200 with note and no query when DRAFTS_START_AT unset or invalid", async () => {
@@ -36,8 +40,9 @@ test("200 with note and no query when DRAFTS_START_AT unset or invalid", async (
     const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: v });
     const res = await handler(req("s3cret"));
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { processed: [], note: "DRAFTS_START_AT not set" });
+    assert.deepEqual(await res.json(), { invites: INVITES, processed: [], note: "DRAFTS_START_AT not set" });
     assert.equal(calls.list.length, 0);
+    assert.equal(calls.invite, 1, "invites run even when drafting is off");
   }
 });
 
@@ -46,7 +51,7 @@ test("processes candidates sequentially with deps built once; GET and POST", asy
     const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" });
     const res = await handler(req("s3cret", method));
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { processed: [
+    assert.deepEqual(await res.json(), { invites: INVITES, processed: [
       { conversation_id: "c1", outcome: "drafted" },
       { conversation_id: "c2", outcome: "skipped", reason: "no_email" },
     ], deferred: [], alerted: [] });
@@ -135,4 +140,39 @@ test("alertExhaustedSession sends the retry-limit alert and marks alerted", asyn
     assert.match(alerts[0].text, /\/api\/generate-proposal/);
     assert.deepEqual(marked, ["x1"]);
   }
+});
+
+test("a rejecting invite step does not block draft processing", async () => {
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" }, {
+      invite: async () => { throw new Error("calendar exploded"); },
+    });
+    const res = await handler(req("s3cret"));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.invites, { error: "calendar exploded" });
+    assert.deepEqual(calls.process.map((c) => c[0]), ["c1", "c2"]);
+  } finally {
+    console.error = orig;
+  }
+});
+
+test("invites run before drafting and count against the same time budget", async () => {
+  let t = 0;
+  const order = [];
+  const { handler } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" }, {
+    now: () => t,
+    invite: async () => { order.push("invite"); t += 121_000; return INVITES; },
+    processSession: async (id) => { order.push(id); return { outcome: "drafted" }; },
+  });
+  const body = await (await handler(req("s3cret"))).json();
+  assert.deepEqual(order, ["invite"]);
+  assert.deepEqual(body.deferred, ["c1", "c2"]);
+});
+
+test("invites is null when the invite step has nothing to run (Google not configured)", async () => {
+  const { handler } = build({ CRON_SECRET: "s3cret" }, { invite: async () => null });
+  assert.deepEqual(await (await handler(req("s3cret"))).json(), { invites: null, processed: [], note: "DRAFTS_START_AT not set" });
 });
