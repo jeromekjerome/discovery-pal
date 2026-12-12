@@ -176,3 +176,19 @@ test("invites is null when the invite step has nothing to run (Google not config
   const { handler } = build({ CRON_SECRET: "s3cret" }, { invite: async () => null });
   assert.deepEqual(await (await handler(req("s3cret"))).json(), { invites: null, processed: [], note: "DRAFTS_START_AT not set" });
 });
+
+test("a hung invite step is cut off so drafting still runs", async () => {
+  const orig = console.error;
+  console.error = () => {};
+  try {
+    const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" }, {
+      invite: () => new Promise(() => {}),
+      inviteTimeoutMs: 20,
+    });
+    const body = await (await handler(req("s3cret"))).json();
+    assert.match(body.invites.error, /timed out/);
+    assert.deepEqual(calls.process.map((c) => c[0]), ["c1", "c2"]);
+  } finally {
+    console.error = orig;
+  }
+});

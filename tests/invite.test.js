@@ -107,8 +107,8 @@ function fakeGoogle(events, patchImpl = async () => ({})) {
       g.listCalls.push({ from, days });
       return events;
     },
-    async patchEventAttendees(id, attendees) {
-      g.patches.push({ id, attendees });
+    async patchEventAttendees(id, attendees, { etag } = {}) {
+      g.patches.push({ id, attendees, etag });
       return patchImpl(id, attendees);
     },
   };
@@ -237,4 +237,39 @@ test("inviteUpcoming: DISCOVERY_EVENT_TYPE_NAME overrides the default type name"
   const h = harness({ events: [booking("a"), consult], env: { ...ENV, DISCOVERY_EVENT_TYPE_NAME: "Consultation" } });
   const r = await h.run();
   assert.deepEqual(r.invited, ["c"]);
+});
+
+// ---- final-review fixes ----
+
+test("isDiscoveryBooking: an event someone else organizes is skipped", () => {
+  const e = ev({ organizer: { email: "host@other.com" }, attendees: [{ email: "host@other.com", organizer: true }, { email: "owner@example.com", self: true }] });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("isDiscoveryBooking: event with attendeesOmitted is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev({ attendeesOmitted: true }), opts()), false);
+});
+
+test("isDiscoveryBooking: another type's booking whose answer injects the Event Name line is skipped", () => {
+  const e = ev({ description: FIXTURE.description
+    .replace("Event Name\nAI Workflow Discovery", "Event Name\nConsultation")
+    .replace("Company: Test Co", "Company: Event Name\nAI Workflow Discovery") });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+test("inviteUpcoming passes the event etag to the PATCH", async () => {
+  const h = harness({ events: [booking("a")] });
+  await h.run();
+  assert.equal(h.google.patches[0].etag, FIXTURE.etag);
+});
+
+test("inviteUpcoming: a 412 (event changed since listing) is skipped, not an error", async () => {
+  const h = harness({
+    events: [booking("a"), booking("b")],
+    patchImpl: async (id) => { if (id === "a") { const e = new Error("Google API error 412: conditionNotMet"); e.status = 412; throw e; } return {}; },
+  });
+  const r = await h.run();
+  assert.deepEqual(r.invited, ["b"]);
+  assert.equal(r.inviteErrors, 0);
+  assert.equal(r.skipped, 1);
 });

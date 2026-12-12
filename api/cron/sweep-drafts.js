@@ -8,6 +8,8 @@ import { inviteUpcoming } from "../../lib/invite.js";
 // Stop starting new sessions after this long, leaving headroom under the
 // 300s function limit for a session already in flight.
 const BUDGET_MS = 120_000;
+// A hung calendar call must not starve drafting.
+const INVITE_TIMEOUT_MS = 30_000;
 
 // Adds the PAL to upcoming Calendly discovery bookings. Independent of
 // DRAFTS_START_AT; returns null when Google isn't configured.
@@ -33,6 +35,7 @@ export function createSweepHandler({
   listExhausted = listExhaustedUnalerted,
   alertExhausted = alertExhaustedSession,
   invite = defaultInvite,
+  inviteTimeoutMs = INVITE_TIMEOUT_MS,
   env = () => process.env,
   now = () => Date.now(),
 } = {}) {
@@ -46,7 +49,15 @@ export function createSweepHandler({
     // Runs first and never blocks drafting: a failure is reported, not thrown.
     let invites;
     try {
-      invites = await invite();
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`invite step timed out after ${inviteTimeoutMs}ms`)), inviteTimeoutMs);
+      });
+      try {
+        invites = await Promise.race([invite(), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       console.error(`[sweep] invite step failed: ${err?.message || err}`);
       invites = { error: String(err?.message || err) };

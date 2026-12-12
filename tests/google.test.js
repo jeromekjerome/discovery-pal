@@ -244,3 +244,16 @@ test("listUpcomingEvents queries from..from+days with singleEvents", async () =>
   assert.equal(u.searchParams.get("orderBy"), "startTime");
   assert.equal(u.searchParams.get("maxResults"), "100");
 });
+
+test("patchEventAttendees sends If-Match when an etag is given", async () => {
+  const f = fakeFetch([tokenOk(), res(200, {})]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await g.patchEventAttendees("ev1", [], { etag: '"123"' });
+  assert.equal(f.calls[1].opts.headers["If-Match"], '"123"');
+});
+
+test("API errors carry the HTTP status", async () => {
+  const f = fakeFetch([tokenOk(), res(412, { error: { code: 412, message: "Precondition Failed" } })]);
+  const g = createGoogleClient({ fetch: f, env: ENV });
+  await assert.rejects(() => g.patchEventAttendees("ev1", [], { etag: '"1"' }), (e) => e.status === 412);
+});
