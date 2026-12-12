@@ -273,3 +273,21 @@ test("inviteUpcoming: a 412 (event changed since listing) is skipped, not an err
   assert.equal(r.inviteErrors, 0);
   assert.equal(r.skipped, 1);
 });
+
+// Calendly cancels by renaming to "Canceled: ..." and marking guests declined; the event stays confirmed.
+test("isDiscoveryBooking: a Calendly-cancelled booking (title prefix, guests declined) is skipped", () => {
+  const cancelled = ev({
+    summary: "Canceled: " + FIXTURE.summary,
+    attendees: FIXTURE.attendees.map((a) => ({ ...a, responseStatus: "declined" })),
+  });
+  assert.equal(isDiscoveryBooking(cancelled, opts()), false);
+});
+
+test("isDiscoveryBooking: 'Canceled:' title alone is skipped", () => {
+  assert.equal(isDiscoveryBooking(ev({ summary: "Canceled: " + FIXTURE.summary }), opts()), false);
+});
+
+test("isDiscoveryBooking: every outside guest declined is skipped", () => {
+  const e = ev({ attendees: FIXTURE.attendees.map((a) => (a.self ? a : { ...a, responseStatus: "declined" })) });
+  assert.equal(isDiscoveryBooking(e, opts()), false);
+});
