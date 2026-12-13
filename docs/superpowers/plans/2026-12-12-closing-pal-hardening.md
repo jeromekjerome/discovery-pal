@@ -294,6 +294,38 @@ Use this deal: `{ list_price_usd: 22000, optional_phase_name: "Phase 2", optiona
   6. pay it in test mode, and the deal becomes `deposit_paid`.
   Cancel any leftover test bookings before they start.
 
+### Task 10: Prospect identified from the calendar booking, not by voice (owner request, 2026-12-12)
+
+**Why:** a calendar-joined closing call starts with no deal context. Relying on the PAL hearing an email exactly is fragile. The booking already holds the prospect's typed email.
+
+**Files:** Modify `api/tools/[tool].js`, `lib/invoice.js`, `lib/closing-pal-config.js`, and the matching tests.
+
+**Interfaces:**
+- `createToolsHandler({ db, sendInvoice, env, google, now })` gains `google` (`listEventsAround(date, minutes)`) and `now`.
+- New helper in the router: `dealFromCalendar(google, closerEmail, at) -> deal|null`. It uses `findMatchingEvent(events, CLOSING_PAL_INVITE_EMAIL, at, 30)`, then the first non-self, non-resource, non-PAL guest email that has an open deal.
+
+**Lookup order:**
+1. An exact `deal_id` (calls started with `start-closing` already carry it in context).
+2. **The closing booking in progress now:** its guests' emails.
+3. The spoken email, as a last resort.
+
+Only one closing call runs at a time, because Tavus allows one concurrent conversation, so "the closing booking happening now" is unambiguous.
+
+**Billing email:** `billing_email` becomes optional. When it is absent, the draft uses `deal.prospect_email`. The PAL reads the email on file back for confirmation instead of asking the prospect to spell it.
+
+- [ ] **Step 1: Tests**
+  - Lookup with an empty query, while a closing booking with guest `pat@example.com` is in progress: `found:true` for Pat's deal, and the response shows `source: "calendar"`.
+  - Lookup with a wrong spoken email while that booking is in progress: still Pat's deal (the calendar wins).
+  - No booking in progress and an exact email: falls back to the spoken email.
+  - Booking in progress but no guest has an open deal, and no query: `found:false`.
+  - A calendar read failure falls back to the query without throwing.
+  - Invoice with no `billing_email` uses `deal.prospect_email` (no mismatch flag).
+  - Config: `billing_email` is no longer in `prepare_deposit_invoice.required`. The system prompt says to read back the email on file.
+- [ ] **Step 2:** Run them. Expect FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** `npm test`, all green, and the function budget is still 12.
+- [ ] **Step 5:** Commit `feat: identify the closing-call prospect from the calendar booking`.
+
 ## Out of scope (next project)
 
 - The firm-cost proposal Gmail draft after the closing call (pipeline stage 3's "firm proposal lands in drafts").
