@@ -127,3 +127,70 @@ test("router takes the tool name from ?tool= when Vercel rewrites the dynamic se
   }));
   assert.equal((await res.json()).found, true);
 });
+
+// ---- Task 10: prospect identified from the calendar booking ----
+
+const CLOSER = "dewald-closer@tavusinvite.com";
+const NOW = new Date("2026-12-20T15:05:00Z");
+const BOOKING = {
+  start: { dateTime: "2026-12-20T15:00:00Z" },
+  attendees: [{ email: "owner@example.com", self: true }, { email: CLOSER }, { email: "Pat@Example.com" }],
+};
+
+function buildCal({ events = [BOOKING], listFails = false, deal = DEAL } = {}) {
+  const calls = { byEmail: [], list: [] };
+  const db = {
+    getDeal: async (id) => (deal && id === deal.deal_id ? deal : null),
+    findOpenDealByEmail: async (e) => { calls.byEmail.push(e); return deal && e === deal.prospect_email ? deal : null; },
+    markNegotiating: async () => {},
+  };
+  const google = { listEventsAround: async (d, w) => { calls.list.push([d.toISOString(), w]); if (listFails) throw new Error("invalid_grant"); return events; } };
+  const POST = createToolsHandler({ db, google, now: () => NOW, env: () => ({ ...ENV, CLOSING_PAL_INVITE_EMAIL: CLOSER }), sendInvoice: async () => ({ ok: true }) });
+  return { POST, calls };
+}
+
+test("T10: empty lookup finds the deal from the closing booking in progress", async () => {
+  const { POST, calls } = buildCal();
+  const body = await (await call(POST, "lookup-deal", { query: "" })).json();
+  assert.equal(body.found, true);
+  assert.equal(body.deal_id, DEAL.deal_id);
+  assert.equal(body.source, "calendar");
+  assert.deepEqual(calls.list, [[NOW.toISOString(), 30]]);
+  assert.deepEqual(calls.byEmail, ["pat@example.com"]);
+});
+
+test("T10: the calendar wins over a misheard spoken email", async () => {
+  const { POST } = buildCal();
+  const body = await (await call(POST, "lookup-deal", { query: "pat@exampel.com" })).json();
+  assert.equal(body.found, true);
+  assert.equal(body.source, "calendar");
+});
+
+test("T10: with no booking in progress, an exact spoken email still works", async () => {
+  const { POST } = buildCal({ events: [] });
+  const body = await (await call(POST, "lookup-deal", { query: "pat@example.com" })).json();
+  assert.equal(body.found, true);
+  assert.equal(body.source, "email");
+});
+
+test("T10: booking in progress whose guests have no open deal, and no query, finds nothing", async () => {
+  const { POST } = buildCal({ deal: { ...DEAL, prospect_email: "someone-else@example.com" } });
+  assert.equal((await (await call(POST, "lookup-deal", { query: "" })).json()).found, false);
+});
+
+test("T10: a calendar read failure falls back to the spoken email", async () => {
+  const { POST } = buildCal({ listFails: true });
+  const orig = console.error; console.error = () => {};
+  try {
+    const body = await (await call(POST, "lookup-deal", { query: "pat@example.com" })).json();
+    assert.equal(body.found, true);
+    assert.equal(body.source, "email");
+  } finally { console.error = orig; }
+});
+
+test("T10: an exact deal id is used first, without reading the calendar", async () => {
+  const { POST, calls } = buildCal();
+  const body = await (await call(POST, "lookup-deal", { query: DEAL.deal_id })).json();
+  assert.equal(body.source, "deal_id");
+  assert.deepEqual(calls.list, []);
+});

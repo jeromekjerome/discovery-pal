@@ -6,10 +6,28 @@ import { evaluateDealTerms } from "../../lib/deal-math.js";
 import { createDraftInvoice } from "../../lib/invoice.js";
 import { sendAlert } from "../../lib/alert.js";
 import Stripe from "stripe";
+import { findMatchingEvent } from "../../lib/draft.js";
+import { createGoogleClient, googleConfigured } from "../../lib/google.js";
 
 const json = (body, status = 200) => Response.json(body, { status });
 const DEAL_ID = /^deal-[0-9a-f]{8}$/;
 const NOT_FOUND = { found: false, message: "No open deal matched. Ask for the email address the proposal was sent to." };
+const lc = (s) => String(s || "").trim().toLowerCase();
+
+// The closing booking happening now (Tavus runs one conversation at a time) names the prospect:
+// the first guest who is not the owner, a room, or the PAL and has an open deal.
+async function dealFromCalendar(google, db, closerEmail, at) {
+  const closer = lc(closerEmail);
+  if (!google || !closer) return null;
+  const event = findMatchingEvent(await google.listEventsAround(at, 30), closer, at, 30);
+  for (const a of event?.attendees || []) {
+    const email = lc(a.email);
+    if (a.self || a.resource || !email || email === closer) continue;
+    const deal = await db.findOpenDealByEmail(email);
+    if (deal) return deal;
+  }
+  return null;
+}
 
 // Built per call so a missing key fails that call only, never module load.
 async function defaultSendInvoice(deal, args) {
@@ -19,16 +37,37 @@ async function defaultSendInvoice(deal, args) {
   return draft(deal, args);
 }
 
-export function createToolsHandler({ db = dealsDb, sendInvoice = defaultSendInvoice, env = () => process.env } = {}) {
-  // Exact match only: a deal id or the prospect's email. Never a fuzzy company search.
+export function createToolsHandler({
+  db = dealsDb,
+  sendInvoice = defaultSendInvoice,
+  env = () => process.env,
+  google = googleConfigured() ? createGoogleClient() : null,
+  now = () => new Date(),
+} = {}) {
+  // Order: exact deal id → the closing booking in progress → the exact spoken email.
+  // Never a fuzzy company search.
   async function lookup(args) {
     const q = String(args.query || "").trim();
     let deal = null;
-    if (DEAL_ID.test(q)) deal = await db.getDeal(q);
-    else if (q.includes("@")) deal = await db.findOpenDealByEmail(q.toLowerCase());
+    let source = null;
+    if (DEAL_ID.test(q)) {
+      deal = await db.getDeal(q);
+      source = "deal_id";
+    } else {
+      try {
+        deal = await dealFromCalendar(google, db, env().CLOSING_PAL_INVITE_EMAIL, now());
+        if (deal) source = "calendar";
+      } catch (err) {
+        console.error(`[tools] calendar lookup failed: ${String(err?.message || err).slice(0, 200)}`);
+      }
+      if (!deal && q.includes("@")) {
+        deal = await db.findOpenDealByEmail(q.toLowerCase());
+        source = "email";
+      }
+    }
     if (!dealsDb.isOpenDeal(deal)) return json(NOT_FOUND);
     return json({
-      found: true, deal_id: deal.deal_id, company_name: deal.company_name, prospect_name: deal.prospect_name,
+      found: true, source, deal_id: deal.deal_id, company_name: deal.company_name, prospect_name: deal.prospect_name,
       prospect_email: deal.prospect_email, proposal_summary: deal.proposal_summary,
       standard_offer: evaluateDealTerms(deal, { discount_pct: 0, drop_optional_phase: false }),
       rules: { max_discount_pct: deal.max_discount_pct, deposit_pct: deal.deposit_pct, net_days: deal.invoice_net_days },

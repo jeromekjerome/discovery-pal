@@ -42,8 +42,8 @@ function harness({ lock = true, stripeFail = {}, deal = DEAL } = {}) {
   return { run: (args = ARGS) => run(deal, args), log, alerts, kinds: () => log.map((l) => l[0]) };
 }
 
-test("refuses without explicit confirmation, billing email and company; no Stripe call", async () => {
-  for (const missing of ["prospect_confirmed", "billing_email", "company_name"]) {
+test("refuses without explicit confirmation or company; no Stripe call", async () => {
+  for (const missing of ["prospect_confirmed", "company_name"]) {
     const h = harness();
     const r = await h.run({ ...ARGS, [missing]: missing === "prospect_confirmed" ? "no" : "" });
     assert.equal(r.ok, false, missing);
@@ -200,4 +200,22 @@ test("M4: an agreed higher deposit and shorter Net reach the draft", async () =>
   assert.equal(r.ok, true);
   assert.equal(h.log.find((l) => l[0] === "invoices.create")[1].days_until_due, 5);
   assert.equal(h.log.find((l) => l[0] === "items.create")[1].amount, 5940 * 100);
+});
+
+test("T10: without a spoken billing email the draft uses the prospect email on file", async () => {
+  const h = harness();
+  const { billing_email, ...noEmail } = ARGS;
+  const r = await h.run(noEmail);
+  assert.equal(r.ok, true);
+  assert.equal(h.log.find((l) => l[0] === "customers.create")[1].email, "pat@example.com");
+  assert.equal(h.log.find((l) => l[0] === "finish")[2].agreedTerms.billing_email, "pat@example.com");
+  assert.doesNotMatch(h.alerts[0].text, /differs/);
+});
+
+test("T10: no billing email anywhere is refused", async () => {
+  const h = harness({ deal: { ...DEAL, prospect_email: null } });
+  const { billing_email, ...noEmail } = ARGS;
+  const r = await h.run(noEmail);
+  assert.equal(r.ok, false);
+  assert.deepEqual(h.kinds(), []);
 });

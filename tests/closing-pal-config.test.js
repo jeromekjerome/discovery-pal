@@ -60,3 +60,12 @@ test("M4: prepare_deposit_invoice carries the agreed deposit and Net days", () =
   assert.equal(inv.delivery.api.body_template.deposit_pct, "{deposit_pct}");
   assert.equal(inv.delivery.api.body_template.net_days, "{net_days}");
 });
+
+test("T10: billing email is optional and the PAL reads back the email on file", () => {
+  const cfg = buildClosingPalConfig(ENV);
+  const inv = cfg.tools.find((t) => t.name === "prepare_deposit_invoice");
+  assert.ok(!inv.parameters.required.includes("billing_email"));
+  assert.match(cfg.pal.system_prompt, /email on file/i);
+  const look = cfg.tools.find((t) => t.name === "lookup_deal_context");
+  assert.ok(!look.parameters.required.includes("query"));
+});
