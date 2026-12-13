@@ -98,3 +98,20 @@ await sql`CREATE INDEX IF NOT EXISTS idx_deals_email ON deals (LOWER(prospect_em
 await sql`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoicing_started_at TIMESTAMPTZ;`;
 await sql`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_error TEXT;`;
 console.log("Neon table ready: deals");
+
+await sql`
+  CREATE TABLE IF NOT EXISTS prospect_research (
+    calendar_event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    prospect_email TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INT NOT NULL DEFAULT 0,
+    brief JSONB,
+    error TEXT,
+    last_attempt_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+`;
+await sql`CREATE INDEX IF NOT EXISTS idx_research_email ON prospect_research (LOWER(prospect_email));`;
+console.log("Neon table ready: prospect_research");
