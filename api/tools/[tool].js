@@ -3,14 +3,23 @@
 import * as dealsDb from "../../lib/deals-db.js";
 import { readToolArgs, verifyToolBearer } from "../../lib/tool-auth.js";
 import { evaluateDealTerms } from "../../lib/deal-math.js";
+import { createDraftInvoice } from "../../lib/invoice.js";
+import { sendAlert } from "../../lib/alert.js";
+import Stripe from "stripe";
 
 const json = (body, status = 200) => Response.json(body, { status });
 const DEAL_ID = /^deal-[0-9a-f]{8}$/;
 const NOT_FOUND = { found: false, message: "No open deal matched. Ask for the email address the proposal was sent to." };
 
-const notAvailable = async () => ({ ok: false, error: "Invoicing is not available yet." });
+// Built per call so a missing key fails that call only, never module load.
+async function defaultSendInvoice(deal, args) {
+  const env = process.env;
+  if (!env.STRIPE_SECRET_KEY) return { ok: false, error: "Invoicing is not configured; the team will follow up." };
+  const draft = createDraftInvoice({ db: dealsDb, stripe: new Stripe(env.STRIPE_SECRET_KEY), alert: (m) => sendAlert(m, { env }), env });
+  return draft(deal, args);
+}
 
-export function createToolsHandler({ db = dealsDb, sendInvoice = notAvailable, env = () => process.env } = {}) {
+export function createToolsHandler({ db = dealsDb, sendInvoice = defaultSendInvoice, env = () => process.env } = {}) {
   // Exact match only: a deal id or the prospect's email. Never a fuzzy company search.
   async function lookup(args) {
     const q = String(args.query || "").trim();
