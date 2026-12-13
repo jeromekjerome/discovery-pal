@@ -95,4 +95,6 @@ await sql`
   );
 `;
 await sql`CREATE INDEX IF NOT EXISTS idx_deals_email ON deals (LOWER(prospect_email));`;
+await sql`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoicing_started_at TIMESTAMPTZ;`;
+await sql`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_error TEXT;`;
 console.log("Neon table ready: deals");
