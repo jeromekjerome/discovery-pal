@@ -1,0 +1,55 @@
+// Tavus PAL tool calls for the closing PAL: one function, routed by the last path segment
+// (/api/tools/lookup-deal, /api/tools/evaluate-terms, /api/tools/send-invoice).
+import * as dealsDb from "../../lib/deals-db.js";
+import { readToolArgs, verifyToolBearer } from "../../lib/tool-auth.js";
+import { evaluateDealTerms } from "../../lib/deal-math.js";
+
+const json = (body, status = 200) => Response.json(body, { status });
+const DEAL_ID = /^deal-[0-9a-f]{8}$/;
+const NOT_FOUND = { found: false, message: "No open deal matched. Ask for the email address the proposal was sent to." };
+
+const notAvailable = async () => ({ ok: false, error: "Invoicing is not available yet." });
+
+export function createToolsHandler({ db = dealsDb, sendInvoice = notAvailable, env = () => process.env } = {}) {
+  // Exact match only: a deal id or the prospect's email. Never a fuzzy company search.
+  async function lookup(args) {
+    const q = String(args.query || "").trim();
+    let deal = null;
+    if (DEAL_ID.test(q)) deal = await db.getDeal(q);
+    else if (q.includes("@")) deal = await db.findOpenDealByEmail(q.toLowerCase());
+    if (!dealsDb.isOpenDeal(deal)) return json(NOT_FOUND);
+    return json({
+      found: true, deal_id: deal.deal_id, company_name: deal.company_name, prospect_name: deal.prospect_name,
+      prospect_email: deal.prospect_email, proposal_summary: deal.proposal_summary,
+      standard_offer: evaluateDealTerms(deal, { discount_pct: 0, drop_optional_phase: false }),
+      rules: { max_discount_pct: deal.max_discount_pct, deposit_pct: deal.deposit_pct, net_days: deal.invoice_net_days },
+    });
+  }
+
+  async function evaluate(args) {
+    const deal = await db.getDeal(args.deal_id);
+    if (!deal) return json({ approved: false, error: "Deal not found." }, 404);
+    if (!dealsDb.isOpenDeal(deal)) return json({ approved: false, error: "Deal is not open" });
+    const result = evaluateDealTerms(deal, args);
+    await db.markNegotiating(deal.deal_id);
+    return json(result);
+  }
+
+  async function invoice(args) {
+    const deal = await db.getDeal(args.deal_id);
+    if (!deal) return json({ ok: false, error: "Deal not found." }, 404);
+    return json(await sendInvoice(deal, args));
+  }
+
+  const routes = { "lookup-deal": lookup, "evaluate-terms": evaluate, "send-invoice": invoice };
+
+  return async function POST(request) {
+    if (!verifyToolBearer(request, env())) return json({ error: "Unauthorized" }, 401);
+    const name = new URL(request.url).pathname.split("/").filter(Boolean).pop();
+    const route = routes[name];
+    if (!route) return json({ error: "Unknown tool" }, 404);
+    return route(await readToolArgs(request));
+  };
+}
+
+export const POST = createToolsHandler();

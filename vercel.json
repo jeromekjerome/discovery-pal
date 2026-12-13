@@ -11,13 +11,13 @@
       "maxDuration": 300,
       "includeFiles": "config/**"
     },
-    "api/tools/send-invoice.js": {
-      "maxDuration": 60
-    },
     "api/webhooks/stripe.js": {
       "maxDuration": 60
     },
     "api/webhooks/tavus-closing.js": {
+      "maxDuration": 60
+    },
+    "api/tools/[tool].js": {
       "maxDuration": 60
     }
   }
