@@ -5,12 +5,18 @@ import { createGoogleClient, googleConfigured } from "../../lib/google.js";
 import { sendAlert } from "../../lib/alert.js";
 import { inviteUpcoming } from "../../lib/invite.js";
 import { findOpenDealByEmail } from "../../lib/deals-db.js";
+import Anthropic from "@anthropic-ai/sdk";
+import * as researchDb from "../../lib/research-db.js";
+import { researchUpcoming } from "../../lib/research-step.js";
+import { researchProspect } from "../../lib/research.js";
 
 // Stop starting new sessions after this long, leaving headroom under the
 // 300s function limit for a session already in flight.
 const BUDGET_MS = 120_000;
 // A hung calendar call must not starve drafting.
 const INVITE_TIMEOUT_MS = 30_000;
+// Research uses only what is left after drafting: no new research call starts after this.
+const RESEARCH_DEADLINE_MS = 220_000;
 
 // Adds the PAL to upcoming Calendly discovery bookings. Independent of
 // DRAFTS_START_AT; returns null when Google isn't configured.
@@ -19,6 +25,20 @@ async function defaultInvite() {
   if (!googleConfigured(env)) return null;
   const google = createGoogleClient({ env });
   return inviteUpcoming({ google, env, claimDailyAlert, alert: sendAlert, findOpenDealByEmail });
+}
+
+// Researches upcoming bookings in the time the run has left. Needs Google and an Anthropic key.
+async function defaultResearch({ deadline }) {
+  const env = process.env;
+  if (!googleConfigured(env) || !env.ANTHROPIC_API_KEY) return { skipped: "not configured" };
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const model = String(env.RESEARCH_MODEL || "").trim() || "claude-opus-5-5";
+  return researchUpcoming({
+    google: createGoogleClient({ env }),
+    db: researchDb,
+    research: (args) => researchProspect({ client, model, ...args }),
+    env, deadline, claimDailyAlert, alert: sendAlert, findOpenDealByEmail,
+  });
 }
 
 function safeEqual(a, b) {
@@ -37,6 +57,8 @@ export function createSweepHandler({
   alertExhausted = alertExhaustedSession,
   invite = defaultInvite,
   inviteTimeoutMs = INVITE_TIMEOUT_MS,
+  research = defaultResearch,
+  researchDeadlineMs = RESEARCH_DEADLINE_MS,
   env = () => process.env,
   now = () => Date.now(),
 } = {}) {
@@ -64,9 +86,19 @@ export function createSweepHandler({
       invites = { error: String(err?.message || err) };
     }
 
+    // Last, in whatever time drafting left; never fails the sweep.
+    const runResearch = async () => {
+      try {
+        return await research({ deadline: startedAt + researchDeadlineMs });
+      } catch (err) {
+        console.error(`[sweep] research step failed: ${err?.message || err}`);
+        return { error: String(err?.message || err) };
+      }
+    };
+
     const startDate = startAtRaw ? new Date(startAtRaw) : null;
     if (!startDate || Number.isNaN(startDate.getTime())) {
-      return Response.json({ invites, processed: [], note: "DRAFTS_START_AT not set" });
+      return Response.json({ invites, processed: [], note: "DRAFTS_START_AT not set", research: await runResearch() });
     }
 
     const startAt = startDate.toISOString();
@@ -93,7 +125,7 @@ export function createSweepHandler({
     } catch (err) {
       console.error(`[sweep] exhausted-session alert pass failed: ${err?.message || err}`);
     }
-    return Response.json({ invites, processed, deferred, alerted });
+    return Response.json({ invites, processed, deferred, alerted, research: await runResearch() });
   };
 }
 

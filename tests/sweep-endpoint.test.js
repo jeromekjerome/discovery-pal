@@ -7,17 +7,19 @@ const req = (token, method = "GET") =>
   new Request("http://localhost/api/cron/sweep-drafts", { method, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
 const INVITES = { invited: ["ev1"], skipped: 2, inviteErrors: 0, scopeMissing: false };
+const RESEARCH = { researched: ["ev9"], reused: [], failed: [], skipped: 0, capped: 0 };
 
 function build(env, overrides = {}) {
-  const calls = { list: [], process: [], deps: 0, exhaustedList: [], exhaustedAlert: [], invite: 0 };
+  const calls = { list: [], process: [], deps: 0, exhaustedList: [], exhaustedAlert: [], invite: 0, research: [], order: [] };
   const handler = createSweepHandler({
     env: () => env,
     listCandidates: async (a) => { calls.list.push(a); return ["c1", "c2"]; },
     makeDeps: () => { calls.deps += 1; return { tag: "deps" }; },
-    processSession: async (id, deps) => { calls.process.push([id, deps]); return id === "c1" ? { outcome: "drafted" } : { outcome: "skipped", reason: "no_email" }; },
+    processSession: async (id, deps) => { calls.process.push([id, deps]); calls.order.push(`process:${id}`); return id === "c1" ? { outcome: "drafted" } : { outcome: "skipped", reason: "no_email" }; },
     listExhausted: async (a) => { calls.exhaustedList.push(a); return []; },
     alertExhausted: async (row, deps) => { calls.exhaustedAlert.push([row, deps]); },
     invite: async () => { calls.invite += 1; return INVITES; },
+    research: async (opts) => { calls.research.push(opts); calls.order.push("research"); return RESEARCH; },
     ...overrides,
   });
   return { handler, calls };
@@ -40,7 +42,7 @@ test("200 with note and no query when DRAFTS_START_AT unset or invalid", async (
     const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: v });
     const res = await handler(req("s3cret"));
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { invites: INVITES, processed: [], note: "DRAFTS_START_AT not set" });
+    assert.deepEqual(await res.json(), { invites: INVITES, processed: [], note: "DRAFTS_START_AT not set", research: RESEARCH });
     assert.equal(calls.list.length, 0);
     assert.equal(calls.invite, 1, "invites run even when drafting is off");
   }
@@ -54,7 +56,7 @@ test("processes candidates sequentially with deps built once; GET and POST", asy
     assert.deepEqual(await res.json(), { invites: INVITES, processed: [
       { conversation_id: "c1", outcome: "drafted" },
       { conversation_id: "c2", outcome: "skipped", reason: "no_email" },
-    ], deferred: [], alerted: [] });
+    ], deferred: [], alerted: [], research: RESEARCH });
     assert.equal(calls.deps, 1);
     assert.deepEqual(calls.process.map((c) => c[0]), ["c1", "c2"]);
     assert.ok(calls.process.every((c) => c[1].tag === "deps"));
@@ -174,7 +176,7 @@ test("invites run before drafting and count against the same time budget", async
 
 test("invites is null when the invite step has nothing to run (Google not configured)", async () => {
   const { handler } = build({ CRON_SECRET: "s3cret" }, { invite: async () => null });
-  assert.deepEqual(await (await handler(req("s3cret"))).json(), { invites: null, processed: [], note: "DRAFTS_START_AT not set" });
+  assert.deepEqual(await (await handler(req("s3cret"))).json(), { invites: null, processed: [], note: "DRAFTS_START_AT not set", research: RESEARCH });
 });
 
 test("a hung invite step is cut off so drafting still runs", async () => {
@@ -191,4 +193,33 @@ test("a hung invite step is cut off so drafting still runs", async () => {
   } finally {
     console.error = orig;
   }
+});
+
+// ---- prospect research ----
+
+test("research runs after every draft session, with a deadline 220 s after the run began", async () => {
+  let t = 1_000_000;
+  const { handler, calls } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" }, { now: () => t });
+  const body = await (await handler(req("s3cret"))).json();
+  assert.deepEqual(calls.order, ["process:c1", "process:c2", "research"]);
+  assert.equal(calls.research[0].deadline, 1_000_000 + 220_000);
+  assert.deepEqual(body.research, RESEARCH);
+});
+
+test("research runs even when drafting is off", async () => {
+  const { handler, calls } = build({ CRON_SECRET: "s3cret" });
+  await handler(req("s3cret"));
+  assert.equal(calls.research.length, 1);
+});
+
+test("a research failure is reported and leaves drafting results intact", async () => {
+  const { handler } = build({ CRON_SECRET: "s3cret", DRAFTS_START_AT: "2026-01-01T00:00:00Z" }, { research: async () => { throw new Error("anthropic down"); } });
+  const orig = console.error; console.error = () => {};
+  try {
+    const res = await handler(req("s3cret"));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.processed.length, 2);
+    assert.match(body.research.error, /anthropic down/);
+  } finally { console.error = orig; }
 });
