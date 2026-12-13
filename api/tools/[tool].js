@@ -7,6 +7,8 @@ import { createDraftInvoice } from "../../lib/invoice.js";
 import { sendAlert } from "../../lib/alert.js";
 import Stripe from "stripe";
 import { findMatchingEvent } from "../../lib/draft.js";
+import { buildDealBrief } from "../../lib/deal-brief.js";
+import { getSession as defaultGetSession } from "../../lib/db.js";
 import { createGoogleClient, googleConfigured } from "../../lib/google.js";
 
 const json = (body, status = 200) => Response.json(body, { status });
@@ -66,7 +68,16 @@ export function createToolsHandler({
       }
     }
     if (!dealsDb.isOpenDeal(deal)) return json(NOT_FOUND);
+    // The approved proposal's scope, phases and ROI, so the PAL never has to invent them.
+    let brief = "";
+    try {
+      const session = deal.discovery_conversation_id ? await (db.getSession || defaultGetSession)(deal.discovery_conversation_id) : null;
+      brief = buildDealBrief(session?.proposal_json, session?.roi_metrics);
+    } catch (err) {
+      console.error(`[tools] proposal brief unavailable for ${deal.deal_id}: ${String(err?.message || err).slice(0, 200)}`);
+    }
     return json({
+      brief,
       found: true, source, deal_id: deal.deal_id, company_name: deal.company_name, prospect_name: deal.prospect_name,
       prospect_email: deal.prospect_email, proposal_summary: deal.proposal_summary,
       standard_offer: evaluateDealTerms(deal, { discount_pct: 0, drop_optional_phase: false }),

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { getSession } from "../lib/db.js";
 import * as dealsDb from "../lib/deals-db.js";
 import { evaluateDealTerms } from "../lib/deal-math.js";
+import { buildDealBrief } from "../lib/deal-brief.js";
 import { ownerTokenOk, conversationProperties, meetingUrlRefused, isBusyRefusal, BUSY_MESSAGE } from "../lib/limits.js";
 
 const json = (body, status = 200) => Response.json(body, { status });
@@ -28,15 +29,17 @@ async function defaultStartTavus(body, env = process.env) {
   return JSON.parse(text);
 }
 
-function closingContext(d) {
+function closingContext(d, session) {
   const base = evaluateDealTerms(d, { discount_pct: 0, drop_optional_phase: false });
+  const brief = buildDealBrief(session?.proposal_json, session?.roi_metrics);
   return [
     `Deal ID: ${d.deal_id} | Company: ${d.company_name} | Prospect: ${d.prospect_name || "Client"} | Email: ${d.prospect_email || "confirm on call"}`,
     `Approved Proposal: ${d.proposal_summary}`,
     `Standard Offer: ${usd(base.final_total_usd)} total | ${base.deposit_pct}% deposit: ${usd(base.deposit_usd)} (Net ${base.net_days}) | Milestones: ${JSON.stringify(base.milestones)}`,
     d.optional_phase_name ? `Droppable Optional Phase: ${d.optional_phase_name} (${usd(d.optional_phase_price_usd)})` : "No optional phase to drop.",
     `Limits: Max ${d.max_discount_pct}% discount, min ${d.deposit_pct}% deposit, Net ${d.invoice_net_days}. Always call evaluate_deal_terms before quoting adjusted pricing.`,
-  ].join("\n");
+    brief,
+  ].filter(Boolean).join("\n");
 }
 
 export function createDealsHandler({
@@ -86,7 +89,7 @@ export function createDealsHandler({
       data = await (startTavus || ((b) => defaultStartTavus(b, e)))({
         pal_id: e.TAVUS_CLOSING_PAL_ID,
         conversation_name: `Closing - ${d.company_name}`,
-        conversational_context: closingContext(d),
+        conversational_context: closingContext(d, await loadSession(d.discovery_conversation_id).catch(() => null)),
         ...(meetingUrl ? { meeting_url: meetingUrl } : {}),
         ...(properties ? { properties } : {}),
         ...(baseUrl ? { callback_url: `${baseUrl}/api/webhooks/tavus-closing`, ...(e.TAVUS_CALLBACK_SECRET ? { callback_secret: e.TAVUS_CALLBACK_SECRET } : {}) } : {}),

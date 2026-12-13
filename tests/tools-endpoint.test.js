@@ -194,3 +194,16 @@ test("T10: an exact deal id is used first, without reading the calendar", async 
   assert.equal(body.source, "deal_id");
   assert.deepEqual(calls.list, []);
 });
+
+test("context: lookup returns the proposal brief from the deal's discovery session", async () => {
+  const { RICH_SESSION } = await import("./fixtures/proposal-session.js");
+  const db = {
+    getDeal: async () => ({ ...DEAL, discovery_conversation_id: "c1" }),
+    markNegotiating: async () => {},
+    getSession: async (id) => (id === "c1" ? RICH_SESSION : null),
+  };
+  const POST = createToolsHandler({ db, env: () => ENV, google: null, sendInvoice: async () => ({}) });
+  const body = await (await call(POST, "lookup-deal", { query: DEAL.deal_id })).json();
+  assert.match(body.brief, /payback 4\.2 months/i);
+  assert.match(body.brief, /Intake agent build/);
+});

@@ -148,3 +148,11 @@ test("M1: a multi-address draft recipient falls back to its first address", asyn
   await h.POST(req("POST", { body: { discovery_conversation_id: "c1", company_name: "Test Co" } }));
   assert.equal(calls.insert[0].prospect_email, "pat@example.com");
 });
+
+test("context: start-closing gives the closer the proposal brief (phases and ROI)", async () => {
+  const { RICH_SESSION } = await import("./fixtures/proposal-session.js");
+  const { h, calls } = build({ session: RICH_SESSION, deal: { ...OPEN_DEAL, discovery_conversation_id: "c1" } });
+  await h.POST(req("POST", { path: "/api/deals?action=start-closing", body: { deal_id: OPEN_DEAL.deal_id } }));
+  assert.match(calls.tavus[0].conversational_context, /Intake agent build \(3 weeks\)/);
+  assert.match(calls.tavus[0].conversational_context, /payback 4\.2 months/i);
+});
