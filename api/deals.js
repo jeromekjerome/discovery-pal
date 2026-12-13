@@ -1,33 +1,124 @@
-﻿import crypto from "node:crypto";
-import { getSession, getSql } from "../lib/db.js";
-import { startTokenOk } from "../lib/limits.js";
+﻿// Owner-only deals API: create a deal from a discovery proposal, list/read deals,
+// and start a closing call (POST ?action=start-closing).
+import crypto from "node:crypto";
+import { getSession } from "../lib/db.js";
+import * as dealsDb from "../lib/deals-db.js";
+import { evaluateDealTerms } from "../lib/deal-math.js";
+import { ownerTokenOk, conversationProperties, meetingUrlRefused, isBusyRefusal, BUSY_MESSAGE } from "../lib/limits.js";
 
-export async function GET(request) {
-  const id = new URL(request.url).searchParams.get("id");
-  const sql = getSql();
-  if (id) {
-    const rows = await sql`SELECT * FROM deals WHERE deal_id = ${id} LIMIT 1;`;
-    return rows.length ? Response.json({ deal: rows[0] }) : Response.json({ error: "Deal not found" }, { status: 404 });
+const json = (body, status = 200) => Response.json(body, { status });
+const usd = (n) => `$${Number(n).toLocaleString("en-US")}`;
+
+class TavusError extends Error {
+  constructor(status, text) {
+    super(`Tavus error (${status})`);
+    this.status = status;
+    this.text = text;
   }
-  const deals = await sql`SELECT * FROM deals ORDER BY updated_at DESC LIMIT 20;`;
-  return Response.json({ deals });
 }
 
-export async function POST(request) {
-  if (!startTokenOk(request)) return Response.json({ error: "Requires start token." }, { status: 403 });
-  const body = await request.json().catch(() => ({}));
-  const session = body.discovery_conversation_id ? await getSession(body.discovery_conversation_id) : null;
-  const dealId = body.deal_id || `deal-${crypto.randomBytes(4).toString("hex")}`;
-  const listPrice = Number(body.list_price_usd ?? session?.roi_metrics?.metrics?.estimated_build_cost_usd ?? 22000);
-  const summary = body.proposal_summary || [session?.proposal_json?.title, session?.proposal_json?.executive_summary].filter(Boolean).join(" — ") || "Approved AI Workflow Proposal";
-  const email = body.prospect_email || session?.draft_recipient || session?.objectives?.["04_scope_and_handoff"]?.variables?.prospect_email || null;
-  const company = body.company_name || session?.proposal_json?.title || "Client";
-
-  const sql = getSql();
-  const rows = await sql`
-    INSERT INTO deals (deal_id, discovery_conversation_id, company_name, prospect_name, prospect_email, proposal_summary, list_price_usd, optional_phase_name, optional_phase_price_usd)
-    VALUES (${dealId}, ${body.discovery_conversation_id || null}, ${company}, ${body.prospect_name || null}, ${email}, ${summary}, ${listPrice}, ${body.optional_phase_name || null}, ${Number(body.optional_phase_price_usd || 0)})
-    RETURNING *;
-  `;
-  return Response.json({ deal: rows[0] }, { status: 201 });
+async function defaultStartTavus(body, env = process.env) {
+  const res = await fetch("https://tavusapi.com/v2/conversations", {
+    method: "POST",
+    headers: { "x-api-key": env.TAVUS_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new TavusError(res.status, text);
+  return JSON.parse(text);
 }
+
+function closingContext(d) {
+  const base = evaluateDealTerms(d, { discount_pct: 0, drop_optional_phase: false });
+  return [
+    `Deal ID: ${d.deal_id} | Company: ${d.company_name} | Prospect: ${d.prospect_name || "Client"} | Email: ${d.prospect_email || "confirm on call"}`,
+    `Approved Proposal: ${d.proposal_summary}`,
+    `Standard Offer: ${usd(base.final_total_usd)} total | ${base.deposit_pct}% deposit: ${usd(base.deposit_usd)} (Net ${base.net_days}) | Milestones: ${JSON.stringify(base.milestones)}`,
+    d.optional_phase_name ? `Droppable Optional Phase: ${d.optional_phase_name} (${usd(d.optional_phase_price_usd)})` : "No optional phase to drop.",
+    `Limits: Max ${d.max_discount_pct}% discount, min ${d.deposit_pct}% deposit, Net ${d.invoice_net_days}. Always call evaluate_deal_terms before quoting adjusted pricing.`,
+  ].join("\n");
+}
+
+export function createDealsHandler({
+  db = dealsDb,
+  getSession: loadSession = getSession,
+  startTavus,
+  env = () => process.env,
+} = {}) {
+  async function createDeal(body) {
+    const convId = String(body.discovery_conversation_id || "").trim();
+    if (!convId) return json({ error: "discovery_conversation_id required" }, 400);
+    const session = await loadSession(convId);
+    if (!session?.proposal_json) return json({ error: "No discovery proposal for that session" }, 409);
+    const company = String(body.company_name || "").trim();
+    if (!company) return json({ error: "company_name required" }, 400);
+    const listPrice = Number(body.list_price_usd ?? session.roi_metrics?.metrics?.estimated_build_cost_usd);
+    if (!Number.isFinite(listPrice) || listPrice <= 0) return json({ error: "list_price_usd required" }, 400);
+    const p = session.proposal_json;
+    const deal = await db.insertDeal({
+      deal_id: `deal-${crypto.randomBytes(4).toString("hex")}`,
+      discovery_conversation_id: convId,
+      company_name: company,
+      prospect_name: body.prospect_name || null,
+      prospect_email: body.prospect_email || session.draft_recipient || null,
+      proposal_summary: body.proposal_summary || [p.title, p.executive_summary].filter(Boolean).join(" — ") || "Approved AI Workflow Proposal",
+      list_price_usd: Math.round(listPrice),
+      optional_phase_name: body.optional_phase_name || null,
+      optional_phase_price_usd: Number(body.optional_phase_price_usd || 0),
+    });
+    return json({ deal }, 201);
+  }
+
+  async function startClosing(body) {
+    const e = env();
+    if (!e.TAVUS_CLOSING_PAL_ID) return json({ error: "Closing PAL not provisioned" }, 503);
+    const meetingUrl = String(body.meetingUrl || "").trim() || undefined;
+    if (meetingUrl && meetingUrlRefused(e)) return json({ error: "Outside meetings are disabled." }, 400);
+    const d = await db.getDeal(body.deal_id);
+    if (!d) return json({ error: "Deal not found" }, 404);
+    if (!dealsDb.isOpenDeal(d)) return json({ error: "Deal is not open" }, 409);
+
+    const baseUrl = String(e.APP_BASE_URL || "").replace(/\/$/, "");
+    const properties = conversationProperties(e);
+    let data;
+    try {
+      data = await (startTavus || ((b) => defaultStartTavus(b, e)))({
+        pal_id: e.TAVUS_CLOSING_PAL_ID,
+        conversation_name: `Closing - ${d.company_name}`,
+        conversational_context: closingContext(d),
+        ...(meetingUrl ? { meeting_url: meetingUrl } : {}),
+        ...(properties ? { properties } : {}),
+        ...(baseUrl ? { callback_url: `${baseUrl}/api/webhooks/tavus-closing`, ...(e.TAVUS_CALLBACK_SECRET ? { callback_secret: e.TAVUS_CALLBACK_SECRET } : {}) } : {}),
+      });
+    } catch (err) {
+      if (err instanceof TavusError && isBusyRefusal(err.status, err.text)) return json({ error: BUSY_MESSAGE, busy: true }, 409);
+      return json({ error: err instanceof TavusError ? err.message : "Could not start the closing call" }, 502);
+    }
+    await db.linkClosingConversation(d.deal_id, data.conversation_id);
+    return json({ conversation_id: data.conversation_id, room_url: data.room_url || data.conversation_url });
+  }
+
+  return {
+    async GET(request) {
+      if (!ownerTokenOk(request, env())) return json({ error: "Requires the owner token." }, 403);
+      const id = new URL(request.url).searchParams.get("id");
+      if (id) {
+        const deal = await db.getDeal(id);
+        return deal ? json({ deal }) : json({ error: "Deal not found" }, 404);
+      }
+      return json({ deals: await db.listDeals(20) });
+    },
+    async POST(request) {
+      if (!ownerTokenOk(request, env())) return json({ error: "Requires the owner token." }, 403);
+      const body = await request.json().catch(() => ({}));
+      const action = new URL(request.url).searchParams.get("action");
+      if (action === "start-closing") return startClosing(body);
+      if (action) return json({ error: "Unknown action" }, 400);
+      return createDeal(body);
+    },
+  };
+}
+
+const handler = createDealsHandler();
+export const GET = handler.GET;
+export const POST = handler.POST;
