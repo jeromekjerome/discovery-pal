@@ -47,7 +47,7 @@ export function createToolsHandler({
   // Order: exact deal id → the closing booking in progress → the exact spoken email.
   // Never a fuzzy company search.
   async function lookup(args) {
-    const q = String(args.query || "").trim();
+    const q = String(args.query || "").trim().replace(/^\{.*\}$/, "");
     let deal = null;
     let source = null;
     if (DEAL_ID.test(q)) {

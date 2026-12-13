@@ -9,6 +9,7 @@ import { createGoogleClient, googleConfigured } from "../../lib/google.js";
 import { sendAlert } from "../../lib/alert.js";
 
 const lc = (s) => String(s || "").trim().toLowerCase();
+const MATCH_WINDOW_MIN = 90;
 
 export function createTavusClosingHandler({
   verify = (raw, sig) => verifyTavusSignature(raw, sig),
@@ -22,13 +23,14 @@ export function createTavusClosingHandler({
   async function linkByCalendar(convId) {
     const closer = lc(env().CLOSING_PAL_INVITE_EMAIL);
     if (!google || !closer) return false;
+    // Without an early webhook, "at" is the end of the call: allow for calls longer than 30 minutes.
     const at = (await db.firstSeenAt(convId)) || now();
-    const event = findMatchingEvent(await google.listEventsAround(at, 30), closer, at, 30);
+    const event = findMatchingEvent(await google.listEventsAround(at, MATCH_WINDOW_MIN), closer, at, MATCH_WINDOW_MIN);
     if (!event) return false;
     for (const a of event.attendees || []) {
       const email = lc(a.email);
       if (a.self || a.resource || !email || email === closer) continue;
-      const deal = await db.findOpenDealByEmail(email);
+      const deal = await db.findUnlinkedDealByEmail(email);
       if (deal) {
         await db.linkClosingConversation(deal.deal_id, convId);
         return true;

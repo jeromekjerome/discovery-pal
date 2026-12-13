@@ -65,21 +65,24 @@ const EVENT = {
   attendees: [{ email: "owner@example.com", self: true }, { email: CLOSER }, { email: "Pat@Example.com" }],
 };
 
-function tavusHarness({ linked = 1, events = [EVENT], deal = { deal_id: "deal-ab12cd34" }, inserted = true, verifyOk = true, updateFails = false } = {}) {
+function tavusHarness({ linked = 1, events = [EVENT], deal = { deal_id: "deal-ab12cd34" }, inserted = true, verifyOk = true, updateFails = false, firstSeen = new Date("2026-12-20T15:02:00Z"), now } = {}) {
   const log = [];
   let saves = 0;
   const handler = createTavusClosingHandler({
     verify: () => (verifyOk ? { ok: true } : { ok: false, reason: "Invalid HMAC signature" }),
     db: {
       saveClosingTranscript: async (id, t) => { log.push(["save", id, t.length]); if (updateFails) throw new Error("db down"); return saves++ === 0 ? linked : 1; },
-      firstSeenAt: async () => new Date("2026-12-20T15:02:00Z"),
-      findOpenDealByEmail: async (e) => { log.push(["byEmail", e]); return e === "pat@example.com" ? deal : null; },
+      firstSeenAt: async () => firstSeen,
+      // A successful closing call has already drafted the invoice, so the deal is no longer "open".
+      findOpenDealByEmail: async () => null,
+      findUnlinkedDealByEmail: async (e) => { log.push(["byEmail", e]); return e === "pat@example.com" ? deal : null; },
       linkClosingConversation: async (d, c) => { log.push(["link", d, c]); },
     },
     google: { listEventsAround: async (d, w) => { log.push(["list", d.toISOString(), w]); return events; } },
     recordWebhookEvent: async (r) => { log.push(["record", r.eventId]); return inserted; },
     alert: async (m) => { log.push(["alert", m.subject]); },
     env: () => ({ CLOSING_PAL_INVITE_EMAIL: CLOSER }),
+    ...(now ? { now } : {}),
   });
   return { handler, log };
 }
@@ -101,7 +104,7 @@ test("tavus closing: an invite-joined call is matched via the calendar and linke
   await h.handler(post(READY));
   assert.deepEqual(h.log, [
     ["save", "conv-1", 1],
-    ["list", "2026-12-20T15:02:00.000Z", 30],
+    ["list", "2026-12-20T15:02:00.000Z", 90],
     ["byEmail", "pat@example.com"],
     ["link", "deal-ab12cd34", "conv-1"],
     ["save", "conv-1", 1],
@@ -159,4 +162,19 @@ test("I3: a calendar read failure still records the transcript and alerts the ow
   assert.equal(res.status, 200);
   assert.deepEqual(h.log.map((l) => l[0]), ["record", "alert"]);
   assert.match(h.log[1][2], /invalid_grant/);
+});
+
+// ---- outside review fixes ----
+
+test("tavus closing: a call whose deal already has its draft invoice still gets its transcript", async () => {
+  const h = tavusHarness({ linked: 0, deal: { deal_id: "deal-ab12cd34", status: "invoice_drafted" } });
+  await h.handler(post(READY));
+  assert.ok(h.log.some((l) => l[0] === "link"));
+  assert.ok(!h.log.some((l) => l[0] === "alert"));
+});
+
+test("tavus closing: a 45-minute call with no early webhook still matches its booking", async () => {
+  const h = tavusHarness({ linked: 0, firstSeen: null, now: () => new Date("2026-12-20T15:45:00Z") });
+  await h.handler(post(READY));
+  assert.ok(h.log.some((l) => l[0] === "link"));
 });

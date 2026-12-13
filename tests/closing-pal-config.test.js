@@ -69,3 +69,9 @@ test("T10: billing email is optional and the PAL reads back the email on file", 
   const look = cfg.tools.find((t) => t.name === "lookup_deal_context");
   assert.ok(!look.parameters.required.includes("query"));
 });
+
+
+test("closer guardrails report with scope=closing so they never touch discovery sessions", () => {
+  const cfg = buildClosingPalConfig(ENV);
+  for (const g of cfg.guardrails) assert.match(g.callback_url, /[?&]scope=closing(&|$)/);
+});

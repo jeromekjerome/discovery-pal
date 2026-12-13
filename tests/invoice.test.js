@@ -219,3 +219,26 @@ test("T10: no billing email anywhere is refused", async () => {
   assert.equal(r.ok, false);
   assert.deepEqual(h.kinds(), []);
 });
+
+
+// ---- outside review: unfilled Tavus placeholders ----
+
+test("an unfilled {billing_email} placeholder falls back to the prospect email", async () => {
+  const h = harness();
+  const r = await h.run({ ...ARGS, billing_email: "{billing_email}" });
+  assert.equal(r.ok, true);
+  assert.equal(h.log.find((l) => l[0] === "customers.create")[1].email, "pat@example.com");
+});
+
+test("a billing email without @ falls back to the prospect email", async () => {
+  const h = harness();
+  await h.run({ ...ARGS, billing_email: "pat at example dot com" });
+  assert.equal(h.log.find((l) => l[0] === "customers.create")[1].email, "pat@example.com");
+});
+
+test("an unfilled {company_name} placeholder is refused like a missing company", async () => {
+  const h = harness();
+  const r = await h.run({ ...ARGS, company_name: "{company_name}" });
+  assert.equal(r.ok, false);
+  assert.deepEqual(h.kinds(), []);
+});
