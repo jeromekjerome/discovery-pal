@@ -111,3 +111,10 @@ test("send-invoice for an unknown deal is 404 and never invoices", async () => {
   assert.equal(res.status, 404);
   assert.equal(calls.send.length, 0);
 });
+
+test("prepare-deposit-invoice is an alias of send-invoice", async () => {
+  const { POST, calls } = build();
+  const body = await (await call(POST, "prepare-deposit-invoice", { deal_id: DEAL.deal_id, prospect_confirmed: true })).json();
+  assert.deepEqual(body, { ok: true, drafted: true });
+  assert.equal(calls.send.length, 1);
+});

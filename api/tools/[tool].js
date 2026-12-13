@@ -50,7 +50,7 @@ export function createToolsHandler({ db = dealsDb, sendInvoice = defaultSendInvo
     return json(await sendInvoice(deal, args));
   }
 
-  const routes = { "lookup-deal": lookup, "evaluate-terms": evaluate, "send-invoice": invoice };
+  const routes = { "lookup-deal": lookup, "evaluate-terms": evaluate, "send-invoice": invoice, "prepare-deposit-invoice": invoice };
 
   return async function POST(request) {
     if (!verifyToolBearer(request, env())) return json({ error: "Unauthorized" }, 401);
