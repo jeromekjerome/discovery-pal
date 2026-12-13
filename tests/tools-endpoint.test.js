@@ -285,3 +285,20 @@ test("closer lookup without Call 1 answers or research is unchanged", async () =
   const body = await (await call(POST, "lookup-deal", { query: DEAL.deal_id })).json();
   assert.doesNotMatch(body.brief, /Call 1|unverified/);
 });
+
+test("lookup-prospect picks the booking in progress over a sooner-starting next one", async () => {
+  const at = (iso) => ({ dateTime: iso });
+  const current = { ...DISC_EVENT, id: "ev-now", start: at("2026-12-20T15:00:00Z"), end: at("2026-12-20T15:30:00Z"),
+    description: DISC_EVENT.description.replace("Invoice intake", "Current prospect goal") };
+  const next = { ...DISC_EVENT, id: "ev-next", start: at("2026-12-20T15:30:00Z"), end: at("2026-12-20T16:00:00Z"),
+    description: DISC_EVENT.description.replace("Invoice intake", "Next prospect goal") };
+  const POST = createToolsHandler({
+    db: { getDeal: async () => null, findOpenDealByEmail: async () => null, markNegotiating: async () => {} },
+    research: { getResearch: async () => null, findFreshBriefByEmail: async () => null },
+    google: { listEventsAround: async () => [next, current] }, now: () => new Date("2026-12-20T15:16:00Z"),
+    env: () => ({ ...ENV, DISCOVERY_PAL_INVITE_EMAIL: DISC }), sendInvoice: async () => ({}),
+  });
+  const body = await (await call(POST, "lookup-prospect", {})).json();
+  assert.match(body.brief, /Current prospect goal/);
+  assert.doesNotMatch(body.brief, /Next prospect goal/);
+});

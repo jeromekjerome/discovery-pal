@@ -152,3 +152,45 @@ test("a calendar error returns empty results instead of throwing", async () => {
     assert.ok(r.error);
   } finally { console.error = orig; }
 });
+
+// ---- final review fixes ----
+
+test("a research call is not started with less than a full call's time left", async () => {
+  const h = harness({ events: [booking({ id: "a" })] });
+  const r = await researchUpcoming({ ...h.deps, deadline: NOW.getTime() + 15_000, callTimeoutMs: 60_000 });
+  assert.deepEqual(researched(h.log), []);
+  assert.ok(!h.log.some((l) => l[0] === "claim"));
+  assert.equal(r.deferred, 1);
+});
+
+test("a timed-out research call is aborted", async () => {
+  const h = harness({ events: [booking({ id: "a" })] });
+  let aborted = false;
+  h.deps.research = ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); }));
+  await researchUpcoming({ ...h.deps, callTimeoutMs: 20 });
+  assert.equal(aborted, true);
+});
+
+test("a request the API rejects (bad request, key or permission) stops the run, refunds the attempt and alerts once a day", async () => {
+  for (const status of [400, 401, 403]) {
+    const h = harness({ events: [booking({ id: "a", hoursAhead: 5 }), booking({ id: "b", hoursAhead: 6 })] });
+    const refunds = [];
+    h.deps.db.refundAttempt = async (id, m) => { refunds.push([id, m]); };
+    h.deps.research = async ({ facts }) => { h.log.push(["research", facts.eventId]); throw Object.assign(new Error("invalid_request_error"), { status }); };
+    const r = await researchUpcoming(h.deps);
+    await researchUpcoming(h.deps);
+    assert.deepEqual(researched(h.log).slice(0, 1), ["a"]);
+    assert.equal(researched(h.log).filter((x) => x === "b").length, 0, "stops before the next booking");
+    assert.equal(refunds[0][0], "a");
+    assert.match(r.error, /invalid_request_error/);
+    assert.equal(h.alerts.filter((s) => /not working/i.test(s)).length, 1);
+  }
+});
+
+test("a booking whose third attempt fails triggers one alert a day", async () => {
+  const h = harness({ events: [booking({ id: "a" })], researchFails: true, rows: { a: { status: "failed", attempts: 2 } } });
+  h.deps.db.claimResearch = async (r) => ({ attempts: 3, claimed: true });
+  await researchUpcoming(h.deps);
+  await researchUpcoming(h.deps);
+  assert.equal(h.alerts.filter((s) => /gave up/i.test(s)).length, 1);
+});

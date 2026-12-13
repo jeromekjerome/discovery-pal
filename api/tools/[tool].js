@@ -21,11 +21,20 @@ const lc = (s) => String(s || "").trim().toLowerCase();
 
 const NO_BACKGROUND = "No background available; run discovery as usual.";
 
-// The booking happening now that this PAL was invited to (Tavus runs one conversation at a time).
+// The booking happening now that this PAL was invited to (Tavus runs one conversation at a time):
+// one that has started and not ended wins over a nearer start, so a late join on back-to-back
+// bookings never gets the next prospect's details.
 async function bookingInProgress(google, palEmail, at) {
   const pal = lc(palEmail);
   if (!google || !pal) return null;
-  return findMatchingEvent(await google.listEventsAround(at, 30), pal, at, 30);
+  const events = await google.listEventsAround(at, 30);
+  const t = at.getTime();
+  const running = (events || []).find((ev) => {
+    const start = Date.parse(ev?.start?.dateTime);
+    const end = Date.parse(ev?.end?.dateTime);
+    return start <= t && t < end && (ev.attendees || []).some((a) => lc(a.email) === pal);
+  });
+  return running || findMatchingEvent(events, pal, at, 30);
 }
 
 // The closing booking in progress names the prospect: the first guest who is not the owner,
