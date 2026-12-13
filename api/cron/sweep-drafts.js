@@ -4,6 +4,7 @@ import { alertExhaustedSession, defaultDeps, processSession } from "../../lib/pi
 import { createGoogleClient, googleConfigured } from "../../lib/google.js";
 import { sendAlert } from "../../lib/alert.js";
 import { inviteUpcoming } from "../../lib/invite.js";
+import { findOpenDealByEmail } from "../../lib/deals-db.js";
 
 // Stop starting new sessions after this long, leaving headroom under the
 // 300s function limit for a session already in flight.
@@ -17,7 +18,7 @@ async function defaultInvite() {
   const env = process.env;
   if (!googleConfigured(env)) return null;
   const google = createGoogleClient({ env });
-  return inviteUpcoming({ google, env, claimDailyAlert, alert: sendAlert });
+  return inviteUpcoming({ google, env, claimDailyAlert, alert: sendAlert, findOpenDealByEmail });
 }
 
 function safeEqual(a, b) {

@@ -212,7 +212,7 @@ test("inviteUpcoming: other list failure counts as an error and never throws", a
   const h = harness({ events: [] });
   h.google.listUpcomingEvents = async () => { throw new Error("503"); };
   const r = await h.run();
-  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 1, scopeMissing: false });
+  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 1, scopeMissing: false, closingWithoutDeal: 0 });
 });
 
 test("inviteUpcoming: a failing claim or alert does not throw", async () => {
@@ -228,7 +228,7 @@ test("inviteUpcoming: a failing claim or alert does not throw", async () => {
 test("inviteUpcoming: without DISCOVERY_PAL_INVITE_EMAIL does nothing", async () => {
   const h = harness({ events: [booking("a")], env: {} });
   const r = await h.run();
-  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 0, scopeMissing: false });
+  assert.deepEqual(r, { invited: [], skipped: 0, inviteErrors: 0, scopeMissing: false, closingWithoutDeal: 0 });
   assert.equal(h.google.listCalls.length, 0);
 });
 
@@ -290,4 +290,68 @@ test("isDiscoveryBooking: 'Canceled:' title alone is skipped", () => {
 test("isDiscoveryBooking: every outside guest declined is skipped", () => {
   const e = ev({ attendees: FIXTURE.attendees.map((a) => (a.self ? a : { ...a, responseStatus: "declined" })) });
   assert.equal(isDiscoveryBooking(e, opts()), false);
+});
+
+// ---- closing PAL target (Task 7) ----
+
+const CLOSER = "dewald-closer@tavusinvite.com";
+const ENV2 = { DISCOVERY_PAL_INVITE_EMAIL: PAL, CLOSING_PAL_INVITE_EMAIL: CLOSER };
+const closingBooking = (id, patch = {}) =>
+  booking(id, { description: FIXTURE.description.replace("Event Name\nAI Workflow Discovery", "Event Name\nAI Proposal Review"), ...patch });
+
+function closingHarness({ events, env = ENV2, findOpenDealByEmail } = {}) {
+  const google = fakeGoogle(events);
+  const lookups = [];
+  const run = () => inviteUpcoming({
+    google, env, now: () => NOW,
+    claimDailyAlert: async () => true, alert: async () => {},
+    ...(findOpenDealByEmail === undefined
+      ? { findOpenDealByEmail: async (e) => { lookups.push(e); return e === "prospect@example.com" ? { deal_id: "deal-ab12cd34" } : null; } }
+      : findOpenDealByEmail === null ? {} : { findOpenDealByEmail: async (e) => { lookups.push(e); return findOpenDealByEmail(e); } }),
+  });
+  return { google, lookups, run };
+}
+
+test("closing booking with an open deal gets the closing PAL, not the discovery PAL", async () => {
+  const h = closingHarness({ events: [closingBooking("k1")] });
+  const r = await h.run();
+  assert.deepEqual(r.invited, ["k1"]);
+  assert.deepEqual(h.google.patches[0].attendees.at(-1), { email: CLOSER });
+  assert.ok(!h.google.patches[0].attendees.some((a) => a.email === PAL));
+  assert.deepEqual(h.lookups, ["prospect@example.com"]);
+});
+
+test("closing booking whose invitee has no open deal is not invited", async () => {
+  const h = closingHarness({ events: [closingBooking("k1", { attendees: [{ email: "stranger@example.com" }, FIXTURE.attendees[1]] })] });
+  const r = await h.run();
+  assert.equal(h.google.patches.length, 0);
+  assert.equal(r.closingWithoutDeal, 1);
+});
+
+test("without a deal lookup, closing invites are off but discovery still works", async () => {
+  const h = closingHarness({ events: [closingBooking("k1"), booking("d1")], findOpenDealByEmail: null });
+  const r = await h.run();
+  assert.deepEqual(r.invited, ["d1"]);
+  assert.equal(h.google.patches[0].attendees.at(-1).email, PAL);
+});
+
+test("discovery bookings never get the closing PAL", async () => {
+  const h = closingHarness({ events: [booking("d1")] });
+  await h.run();
+  assert.equal(h.google.patches.length, 1);
+  assert.ok(!h.google.patches[0].attendees.some((a) => a.email === CLOSER));
+  assert.deepEqual(h.lookups, []);
+});
+
+test("CLOSING_EVENT_TYPE_NAME defaults to AI Proposal Review and can be overridden", async () => {
+  const h = closingHarness({ events: [closingBooking("k1")], env: { ...ENV2, CLOSING_EVENT_TYPE_NAME: "Contract Review" } });
+  const r = await h.run();
+  assert.deepEqual(r.invited, []);
+});
+
+test("a deal lookup failure counts as an error and the sweep continues", async () => {
+  const h = closingHarness({ events: [closingBooking("k1"), booking("d1")], findOpenDealByEmail: async () => { throw new Error("db down"); } });
+  const r = await h.run();
+  assert.equal(r.inviteErrors, 1);
+  assert.deepEqual(r.invited, ["d1"]);
 });
