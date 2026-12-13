@@ -67,3 +67,32 @@ await sql`
 `;
 
 console.log("Neon tables ready: discovery_sessions, webhook_events, app_alerts");
+
+await sql`
+  CREATE TABLE IF NOT EXISTS deals (
+    deal_id TEXT PRIMARY KEY,
+    discovery_conversation_id TEXT REFERENCES discovery_sessions(conversation_id),
+    closing_conversation_id TEXT,
+    company_name TEXT NOT NULL,
+    prospect_name TEXT,
+    prospect_email TEXT,
+    proposal_summary TEXT NOT NULL,
+    list_price_usd INTEGER NOT NULL,
+    optional_phase_name TEXT,
+    optional_phase_price_usd INTEGER NOT NULL DEFAULT 0,
+    max_discount_pct INTEGER NOT NULL DEFAULT 15,
+    deposit_pct INTEGER NOT NULL DEFAULT 20,
+    invoice_net_days INTEGER NOT NULL DEFAULT 7,
+    milestone_splits JSONB NOT NULL DEFAULT '[{"name":"Milestone 1 - Staging & QA","pct":40},{"name":"Milestone 2 - Production Launch","pct":40}]'::jsonb,
+    agreed_terms JSONB,
+    closing_transcript JSONB,
+    stripe_customer_id TEXT,
+    stripe_invoice_id TEXT,
+    stripe_hosted_invoice_url TEXT,
+    status TEXT NOT NULL DEFAULT 'ready_to_close',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+`;
+await sql`CREATE INDEX IF NOT EXISTS idx_deals_email ON deals (LOWER(prospect_email));`;
+console.log("Neon table ready: deals");

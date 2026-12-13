@@ -1,7 +1,24 @@
 {
   "functions": {
-    "api/generate-proposal.js": { "maxDuration": 300 },
-    "api/webhooks/tavus.js": { "maxDuration": 300, "includeFiles": "config/**" },
-    "api/cron/sweep-drafts.js": { "maxDuration": 300, "includeFiles": "config/**" }
+    "api/generate-proposal.js": {
+      "maxDuration": 300
+    },
+    "api/webhooks/tavus.js": {
+      "maxDuration": 300,
+      "includeFiles": "config/**"
+    },
+    "api/cron/sweep-drafts.js": {
+      "maxDuration": 300,
+      "includeFiles": "config/**"
+    },
+    "api/tools/send-invoice.js": {
+      "maxDuration": 60
+    },
+    "api/webhooks/stripe.js": {
+      "maxDuration": 60
+    },
+    "api/webhooks/tavus-closing.js": {
+      "maxDuration": 60
+    }
   }
 }
