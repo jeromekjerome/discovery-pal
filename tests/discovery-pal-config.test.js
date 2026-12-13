@@ -23,3 +23,34 @@ test("the tool calls lookup-prospect with the bearer secret and needs no paramet
   assert.deepEqual(t.parameters.required, []);
   assert.equal(t.on_call, "static_filler");
 });
+
+// ---- updating the live PAL in place ----
+import { planDiscoveryPalUpdate } from "../lib/discovery-pal-config.js";
+
+const LIVE = { pal_id: "pe92", greeting: "Hi! Thanks for hopping on. What's slowing you down?", system_prompt: "You are a senior AI solutions architect.", tool_ids: [] };
+const kinds = (ops) => ops.map((o) => o.kind);
+
+test("a PAL without the research hookup gets all four changes", () => {
+  const ops = planDiscoveryPalUpdate(LIVE, [], ENV);
+  assert.deepEqual(kinds(ops), ["create_tool", "attach_tool", "set_greeting", "append_prompt_line"]);
+  assert.equal(ops.find((o) => o.kind === "create_tool").tool.name, "lookup_prospect_brief");
+  assert.equal(ops.find((o) => o.kind === "set_greeting").value, DISCOVERY_GREETING);
+  assert.equal(ops.find((o) => o.kind === "append_prompt_line").value, `${LIVE.system_prompt} ${DISCOVERY_PROMPT_LINE}`);
+});
+
+test("an already-updated PAL needs nothing", () => {
+  const done = { ...LIVE, greeting: DISCOVERY_GREETING, system_prompt: `${LIVE.system_prompt} ${DISCOVERY_PROMPT_LINE}`, tool_ids: ["t1"] };
+  assert.deepEqual(planDiscoveryPalUpdate(done, [{ tool_id: "t1", name: "lookup_prospect_brief" }], ENV), []);
+});
+
+test("an existing but unattached tool is only attached", () => {
+  const ops = planDiscoveryPalUpdate({ ...LIVE, greeting: DISCOVERY_GREETING, system_prompt: `x ${DISCOVERY_PROMPT_LINE}` }, [{ tool_id: "t1", name: "lookup_prospect_brief" }], ENV);
+  assert.deepEqual(ops, [{ kind: "attach_tool", tool_id: "t1" }]);
+});
+
+test("only the four known kinds are ever planned: nothing is deleted or replaced wholesale", () => {
+  const allowed = new Set(["create_tool", "attach_tool", "set_greeting", "append_prompt_line"]);
+  for (const pal of [LIVE, { ...LIVE, tool_ids: ["other"] }, { ...LIVE, system_prompt: "" }]) {
+    for (const op of planDiscoveryPalUpdate(pal, [{ tool_id: "other", name: "something_else" }], ENV)) assert.ok(allowed.has(op.kind));
+  }
+});

@@ -1,4 +1,5 @@
 ﻿import dotenv from "dotenv";
+import { DISCOVERY_GREETING, DISCOVERY_PROMPT_LINE, buildProspectToolDef } from "../lib/discovery-pal-config.js";
 dotenv.config();
 
 const apiKey = process.env.TAVUS_API_KEY;
@@ -111,13 +112,14 @@ const palRes = await tavusPost("/v2/pals", {
   disclosure_type: "always",
   verbal_disclosure: "Quick note before we dive in: I'm an AI discovery architect helping scope your workflow for our engineering team.",
   visual_disclosure: "AI Discovery Architect - Scoping Session",
-  greeting: "Hi! Thanks for hopping on. In the next ten minutes, we'll map out the workflow you want to automate so we can send you a tailored architecture and ROI proposal. What's the manual process slowing your team down most right now?",
+  greeting: DISCOVERY_GREETING,
   system_prompt: [
     "You are a senior AI solutions architect conducting a concise, high-signal workflow discovery interview.",
     "Ask one crisp question at a time and keep responses under two sentences so the prospect does most of the talking.",
     "Dig for concrete numbers (hours/week, monthly volume, tools used) rather than vague complaints.",
     "If the prospect shares their screen, reference specific apps, columns, or manual handoffs you observe.",
     "Never quote binding prices, fixed SOW fees, guaranteed ship dates, or formal compliance certifications.",
+    DISCOVERY_PROMPT_LINE,
   ].join(" "),
   objectives_id: objectivesId,
   guardrail_ids: guardrailIds,
@@ -137,6 +139,15 @@ const palRes = await tavusPost("/v2/pals", {
   },
 });
 const palId = palRes.pal_id || palRes.persona_id;
+
+// The prospect-research tool the prompt line refers to (needs the deployed app and a tool secret).
+if (baseUrl && String(process.env.TAVUS_TOOL_SECRET || "").length >= 32) {
+  const tool = await tavusPost("/v2/tools", buildProspectToolDef(process.env));
+  await tavusPost(`/v2/pals/${palId}/tools`, { tool_ids: [tool.tool_id] });
+  console.log(`  - Attached lookup_prospect_brief (${tool.tool_id})`);
+} else {
+  console.log("  - Skipped lookup_prospect_brief: set APP_BASE_URL and a 32+ character TAVUS_TOOL_SECRET, then run scripts/update-discovery-pal.mjs");
+}
 
 console.log("\nProvisioning complete! Paste these into your .env file:\n");
 console.log(`TAVUS_PAL_ID=${palId}`);
