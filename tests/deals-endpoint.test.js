@@ -142,3 +142,9 @@ test("start-closing for an unknown deal is 404", async () => {
   const res = await h.POST(req("POST", { path: "/api/deals?action=start-closing", body: { deal_id: "deal-ffffffff" } }));
   assert.equal(res.status, 404);
 });
+
+test("M1: a multi-address draft recipient falls back to its first address", async () => {
+  const { h, calls } = build({ session: { ...SESSION, draft_recipient: "Pat@Example.com, cfo@example.com" } });
+  await h.POST(req("POST", { body: { discovery_conversation_id: "c1", company_name: "Test Co" } }));
+  assert.equal(calls.insert[0].prospect_email, "pat@example.com");
+});

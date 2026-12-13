@@ -54,7 +54,9 @@ export function createToolsHandler({ db = dealsDb, sendInvoice = defaultSendInvo
 
   return async function POST(request) {
     if (!verifyToolBearer(request, env())) return json({ error: "Unauthorized" }, 401);
-    const name = new URL(request.url).pathname.split("/").filter(Boolean).pop();
+    // Vercel may pass the dynamic segment as ?tool= instead of in the path.
+    const url = new URL(request.url);
+    const name = url.searchParams.get("tool") || url.pathname.split("/").filter(Boolean).pop();
     const route = routes[name];
     if (!route) return json({ error: "Unknown tool" }, 404);
     return route(await readToolArgs(request));

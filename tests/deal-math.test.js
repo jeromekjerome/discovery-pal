@@ -67,3 +67,12 @@ test("deposit plus milestones always equals the final total", () => {
     assert.equal(s.deposit_usd + s.milestones.reduce((a, m) => a + m.amount_usd, 0), total, `total ${total} dep ${dep}`);
   }
 });
+
+test("M5: empty or null optional values fall back to the deal's defaults", () => {
+  for (const v of ["", null, undefined, "  "]) {
+    const r = evaluateDealTerms(DEAL, { discount_pct: v, deposit_pct: v, net_days: v });
+    assert.equal(r.approved, true, JSON.stringify(v));
+    assert.equal(r.deposit_pct, 20);
+    assert.equal(r.net_days, 7);
+  }
+});

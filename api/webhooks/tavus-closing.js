@@ -48,10 +48,19 @@ export function createTavusClosingHandler({
     const convId = payload.conversation_id || payload.properties?.conversation_id || null;
     try {
       let unmatched = false;
+      let unmatchedReason = "";
       if (convId && eventType === "application.transcription_ready") {
         const transcript = payload.properties?.transcript ?? payload.transcript ?? [];
         if ((await db.saveClosingTranscript(convId, transcript)) === 0) {
-          if (await linkByCalendar(convId)) await db.saveClosingTranscript(convId, transcript);
+          let linked = false;
+          try {
+            linked = await linkByCalendar(convId);
+          } catch (err) {
+            // A calendar read failure must not lose the transcript: record it and tell the owner.
+            unmatchedReason = `Calendar lookup failed: ${String(err?.message || err).slice(0, 200)}`;
+            console.error(`[tavus-closing] ${convId}: ${unmatchedReason}`);
+          }
+          if (linked) await db.saveClosingTranscript(convId, transcript);
           else unmatched = true;
         }
       }
@@ -59,7 +68,7 @@ export function createTavusClosingHandler({
       if (unmatched && inserted) {
         await alert({
           subject: `Closing call not matched to a deal: ${convId}`,
-          text: `The closing PAL finished conversation ${convId}, but no open deal could be found for it (no calendar event with the closing PAL near the call, or no guest with an open deal). The transcript is stored in webhook_events.`,
+          text: `The closing PAL finished conversation ${convId}, but no open deal could be found for it (no calendar event with the closing PAL near the call, or no guest with an open deal). The transcript is stored in webhook_events.${unmatchedReason ? `\n${unmatchedReason}` : ""}`,
         });
       }
       return Response.json({ ok: true, event_type: eventType, duplicate: !inserted });

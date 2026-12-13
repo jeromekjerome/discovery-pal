@@ -60,7 +60,8 @@ export function createDealsHandler({
       discovery_conversation_id: convId,
       company_name: company,
       prospect_name: body.prospect_name || null,
-      prospect_email: body.prospect_email || session.draft_recipient || null,
+      // draft_recipient can hold several comma-separated addresses; the first is the prospect.
+      prospect_email: String(body.prospect_email || String(session.draft_recipient || "").split(/[,;]/)[0]).trim().toLowerCase() || null,
       proposal_summary: body.proposal_summary || [p.title, p.executive_summary].filter(Boolean).join(" — ") || "Approved AI Workflow Proposal",
       list_price_usd: Math.round(listPrice),
       optional_phase_name: body.optional_phase_name || null,

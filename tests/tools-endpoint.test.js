@@ -118,3 +118,12 @@ test("prepare-deposit-invoice is an alias of send-invoice", async () => {
   assert.deepEqual(body, { ok: true, drafted: true });
   assert.equal(calls.send.length, 1);
 });
+
+test("router takes the tool name from ?tool= when Vercel rewrites the dynamic segment", async () => {
+  const { POST } = build();
+  const res = await POST(new Request("http://localhost/api/tools/[tool]?tool=lookup-deal", {
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+    body: JSON.stringify({ query: "deal-ab12cd34" }),
+  }));
+  assert.equal((await res.json()).found, true);
+});

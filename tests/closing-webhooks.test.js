@@ -140,3 +140,23 @@ test("tavus closing: other event types are only recorded", async () => {
   await h.handler(post({ event_type: "system.replica_joined", conversation_id: "conv-1", message_id: "m0" }));
   assert.deepEqual(h.log, [["record", "tavus_closing:m0"]]);
 });
+
+test("I3: a calendar read failure still records the transcript and alerts the owner", async () => {
+  const h = tavusHarness({ linked: 0 });
+  const orig = console.error; console.error = () => {};
+  let res;
+  try {
+    const handler = createTavusClosingHandler({
+      verify: () => ({ ok: true }),
+      db: { saveClosingTranscript: async () => 0, firstSeenAt: async () => null, findOpenDealByEmail: async () => null, linkClosingConversation: async () => {} },
+      google: { listEventsAround: async () => { throw new Error("invalid_grant"); } },
+      recordWebhookEvent: async (r) => { h.log.push(["record", r.eventId]); return true; },
+      alert: async (m) => { h.log.push(["alert", m.subject, m.text]); },
+      env: () => ({ CLOSING_PAL_INVITE_EMAIL: CLOSER }),
+    });
+    res = await handler(post(READY));
+  } finally { console.error = orig; }
+  assert.equal(res.status, 200);
+  assert.deepEqual(h.log.map((l) => l[0]), ["record", "alert"]);
+  assert.match(h.log[1][2], /invalid_grant/);
+});

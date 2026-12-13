@@ -53,3 +53,10 @@ test("guardrails and PAL callbacks point at this app", () => {
   assert.equal(cfg.pal.callback_url, "https://app.example/api/webhooks/tavus-closing");
   assert.equal(cfg.pal.callback_secret, "cb");
 });
+
+test("M4: prepare_deposit_invoice carries the agreed deposit and Net days", () => {
+  const inv = buildClosingPalConfig(ENV).tools.find((t) => t.name === "prepare_deposit_invoice");
+  assert.ok(inv.parameters.properties.deposit_pct && inv.parameters.properties.net_days);
+  assert.equal(inv.delivery.api.body_template.deposit_pct, "{deposit_pct}");
+  assert.equal(inv.delivery.api.body_template.net_days, "{net_days}");
+});
