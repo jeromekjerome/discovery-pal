@@ -1,5 +1,5 @@
-// Tavus PAL tool calls for the closing PAL: one function, routed by the last path segment
-// (/api/tools/lookup-deal, /api/tools/evaluate-terms, /api/tools/send-invoice).
+// Tavus PAL tool calls: one function, routed by the last path segment. Closing PAL:
+// lookup-deal, evaluate-terms, prepare-deposit-invoice (send-invoice). Discovery PAL: lookup-prospect.
 import * as dealsDb from "../../lib/deals-db.js";
 import { readToolArgs, verifyToolBearer } from "../../lib/tool-auth.js";
 import { evaluateDealTerms } from "../../lib/deal-math.js";
@@ -10,18 +10,29 @@ import { findMatchingEvent } from "../../lib/draft.js";
 import { buildDealBrief } from "../../lib/deal-brief.js";
 import { getSession as defaultGetSession } from "../../lib/db.js";
 import { createGoogleClient, googleConfigured } from "../../lib/google.js";
+import * as researchDb from "../../lib/research-db.js";
+import { bookingFacts } from "../../lib/booking.js";
+import { formatProspectBrief, formatCall1Facts } from "../../lib/prospect-brief.js";
 
 const json = (body, status = 200) => Response.json(body, { status });
 const DEAL_ID = /^deal-[0-9a-f]{8}$/;
 const NOT_FOUND = { found: false, message: "No open deal matched. Ask for the email address the proposal was sent to." };
 const lc = (s) => String(s || "").trim().toLowerCase();
 
-// The closing booking happening now (Tavus runs one conversation at a time) names the prospect:
-// the first guest who is not the owner, a room, or the PAL and has an open deal.
+const NO_BACKGROUND = "No background available; run discovery as usual.";
+
+// The booking happening now that this PAL was invited to (Tavus runs one conversation at a time).
+async function bookingInProgress(google, palEmail, at) {
+  const pal = lc(palEmail);
+  if (!google || !pal) return null;
+  return findMatchingEvent(await google.listEventsAround(at, 30), pal, at, 30);
+}
+
+// The closing booking in progress names the prospect: the first guest who is not the owner,
+// a room, or the PAL and has an open deal.
 async function dealFromCalendar(google, db, closerEmail, at) {
   const closer = lc(closerEmail);
-  if (!google || !closer) return null;
-  const event = findMatchingEvent(await google.listEventsAround(at, 30), closer, at, 30);
+  const event = await bookingInProgress(google, closer, at);
   for (const a of event?.attendees || []) {
     const email = lc(a.email);
     if (a.self || a.resource || !email || email === closer) continue;
@@ -45,7 +56,30 @@ export function createToolsHandler({
   env = () => process.env,
   google = googleConfigured() ? createGoogleClient() : null,
   now = () => new Date(),
+  research = researchDb,
 } = {}) {
+  const logSoft = (what, err) => console.error(`[tools] ${what}: ${String(err?.message || err).slice(0, 200)}`);
+
+  // Discovery PAL: the prospect's booking answers plus unverified research, for the call happening now.
+  async function lookupProspect() {
+    const palEmail = env().DISCOVERY_PAL_INVITE_EMAIL;
+    let event = null;
+    try {
+      event = await bookingInProgress(google, palEmail, now());
+    } catch (err) {
+      logSoft("calendar lookup failed", err);
+    }
+    if (!event) return json({ found: false, brief: NO_BACKGROUND });
+    const facts = bookingFacts(event, palEmail);
+    let row = null;
+    try {
+      row = (await research.getResearch(facts.eventId)) || (facts.guestEmail ? await research.findFreshBriefByEmail(facts.guestEmail) : null);
+    } catch (err) {
+      logSoft("research lookup failed", err);
+    }
+    const brief = formatProspectBrief(row?.brief || null, facts);
+    return json(brief ? { found: true, brief } : { found: false, brief: NO_BACKGROUND });
+  }
   // Order: exact deal id → the closing booking in progress → the exact spoken email.
   // Never a fuzzy company search.
   async function lookup(args) {
@@ -73,8 +107,18 @@ export function createToolsHandler({
     try {
       const session = deal.discovery_conversation_id ? await (db.getSession || defaultGetSession)(deal.discovery_conversation_id) : null;
       brief = buildDealBrief(session?.proposal_json, session?.roi_metrics);
+      // What the prospect said on Call 1, then unverified research on them.
+      const call1 = formatCall1Facts(session?.objectives);
+      let prospect = "";
+      try {
+        const row = deal.prospect_email ? await research.findFreshBriefByEmail(deal.prospect_email) : null;
+        prospect = formatProspectBrief(row?.brief, null, { maxChars: 1200 });
+      } catch (err) {
+        logSoft(`research unavailable for ${deal.deal_id}`, err);
+      }
+      brief = [brief, call1, prospect].filter(Boolean).join("\n\n");
     } catch (err) {
-      console.error(`[tools] proposal brief unavailable for ${deal.deal_id}: ${String(err?.message || err).slice(0, 200)}`);
+      logSoft(`proposal brief unavailable for ${deal.deal_id}`, err);
     }
     return json({
       brief,
@@ -100,7 +144,7 @@ export function createToolsHandler({
     return json(await sendInvoice(deal, args));
   }
 
-  const routes = { "lookup-deal": lookup, "evaluate-terms": evaluate, "send-invoice": invoice, "prepare-deposit-invoice": invoice };
+  const routes = { "lookup-prospect": lookupProspect, "lookup-deal": lookup, "evaluate-terms": evaluate, "send-invoice": invoice, "prepare-deposit-invoice": invoice };
 
   return async function POST(request) {
     if (!verifyToolBearer(request, env())) return json({ error: "Unauthorized" }, 401);

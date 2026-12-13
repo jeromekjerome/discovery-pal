@@ -207,3 +207,81 @@ test("context: lookup returns the proposal brief from the deal's discovery sessi
   assert.match(body.brief, /payback 4\.2 months/i);
   assert.match(body.brief, /Intake agent build/);
 });
+
+// ---- prospect research ----
+
+const DISC = "disc@tavusinvite.com";
+const R_BRIEF = { company: { name: "Acme", what_they_do: "Freight brokerage", industry: "Logistics", size: "40", confidence: "medium" }, person: { likely_role: "Ops", confidence: "low" }, likely_compliance: [], probing_questions: ["How do invoices arrive?"], sources: [] };
+const DISC_EVENT = {
+  id: "ev-disc", start: { dateTime: "2026-12-20T15:00:00Z" },
+  description: "Event Name\nAI Workflow Discovery\n\nCompany: Acme\n\nWhat would you most like to automate?\nInvoice intake\n\nCancel: https://calendly.com/cancellations/x",
+  attendees: [{ email: "owner@example.com", self: true }, { email: DISC }, { email: "pat@acme.com" }],
+};
+
+function buildResearch({ events = [DISC_EVENT], byId = { "ev-disc": { status: "done", brief: R_BRIEF } }, byEmail = null } = {}) {
+  const research = {
+    getResearch: async (id) => byId[id] || null,
+    findFreshBriefByEmail: async (e) => (byEmail && byEmail.email === e ? { brief: byEmail.brief } : null),
+  };
+  const POST = createToolsHandler({
+    db: { getDeal: async () => null, findOpenDealByEmail: async () => null, markNegotiating: async () => {} },
+    research, google: { listEventsAround: async () => events }, now: () => new Date("2026-12-20T15:02:00Z"),
+    env: () => ({ ...ENV, DISCOVERY_PAL_INVITE_EMAIL: DISC }), sendInvoice: async () => ({}),
+  });
+  return POST;
+}
+
+test("lookup-prospect needs the bearer secret", async () => {
+  assert.equal((await call(buildResearch(), "lookup-prospect", {}, null)).status, 401);
+});
+
+test("lookup-prospect returns the brief for the discovery booking in progress, with the prospect's own answers", async () => {
+  const body = await (await call(buildResearch(), "lookup-prospect", {})).json();
+  assert.equal(body.found, true);
+  assert.match(body.brief, /The prospect told us when booking:/);
+  assert.match(body.brief, /Wants to automate: Invoice intake/);
+  assert.match(body.brief, /Background research \(unverified\)/);
+  assert.match(body.brief, /Freight brokerage/);
+});
+
+test("lookup-prospect falls back to a fresh brief under the guest's email", async () => {
+  const POST = buildResearch({ byId: {}, byEmail: { email: "pat@acme.com", brief: R_BRIEF } });
+  assert.match((await (await call(POST, "lookup-prospect", {})).json()).brief, /Freight brokerage/);
+});
+
+test("lookup-prospect with no booking in progress says to run discovery as usual", async () => {
+  const body = await (await call(buildResearch({ events: [] }), "lookup-prospect", {})).json();
+  assert.equal(body.found, false);
+  assert.equal(body.brief, "No background available; run discovery as usual.");
+});
+
+test("lookup-prospect with a booking but no research still passes the prospect's own answers", async () => {
+  const body = await (await call(buildResearch({ byId: {} }), "lookup-prospect", {})).json();
+  assert.equal(body.found, true);
+  assert.match(body.brief, /Invoice intake/);
+  assert.doesNotMatch(body.brief, /unverified/);
+});
+
+test("closer lookup adds Call 1 answers and the prospect research after the proposal brief", async () => {
+  const session = { proposal_json: { title: "Invoice automation" }, roi_metrics: null, objectives: { "04_scope_and_handoff": { variables: { decision_maker: "CFO", budget_band: "$15-25k" } } } };
+  const POST = createToolsHandler({
+    db: { getDeal: async () => ({ ...DEAL, discovery_conversation_id: "c1" }), markNegotiating: async () => {}, getSession: async () => session },
+    research: { findFreshBriefByEmail: async (e) => (e === "pat@example.com" ? { brief: R_BRIEF } : null), getResearch: async () => null },
+    google: null, env: () => ENV, sendInvoice: async () => ({}),
+  });
+  const body = await (await call(POST, "lookup-deal", { query: DEAL.deal_id })).json();
+  assert.match(body.brief, /Invoice automation/);
+  assert.match(body.brief, /The prospect told us on Call 1:[\s\S]*Decision-maker: CFO/);
+  assert.match(body.brief, /Background research \(unverified\)[\s\S]*Freight brokerage/);
+  assert.ok(body.brief.indexOf("Invoice automation") < body.brief.indexOf("Call 1"));
+});
+
+test("closer lookup without Call 1 answers or research is unchanged", async () => {
+  const POST = createToolsHandler({
+    db: { getDeal: async () => ({ ...DEAL, discovery_conversation_id: "c1" }), markNegotiating: async () => {}, getSession: async () => ({ proposal_json: { title: "Invoice automation" } }) },
+    research: { findFreshBriefByEmail: async () => null, getResearch: async () => null },
+    google: null, env: () => ENV, sendInvoice: async () => ({}),
+  });
+  const body = await (await call(POST, "lookup-deal", { query: DEAL.deal_id })).json();
+  assert.doesNotMatch(body.brief, /Call 1|unverified/);
+});

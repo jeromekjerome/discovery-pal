@@ -5,6 +5,8 @@ import { getSession } from "../lib/db.js";
 import * as dealsDb from "../lib/deals-db.js";
 import { evaluateDealTerms } from "../lib/deal-math.js";
 import { buildDealBrief } from "../lib/deal-brief.js";
+import { formatProspectBrief, formatCall1Facts } from "../lib/prospect-brief.js";
+import { findFreshBriefByEmail } from "../lib/research-db.js";
 import { ownerTokenOk, conversationProperties, meetingUrlRefused, isBusyRefusal, BUSY_MESSAGE } from "../lib/limits.js";
 
 const json = (body, status = 200) => Response.json(body, { status });
@@ -29,7 +31,7 @@ async function defaultStartTavus(body, env = process.env) {
   return JSON.parse(text);
 }
 
-function closingContext(d, session) {
+function closingContext(d, session, research) {
   const base = evaluateDealTerms(d, { discount_pct: 0, drop_optional_phase: false });
   const brief = buildDealBrief(session?.proposal_json, session?.roi_metrics);
   return [
@@ -39,12 +41,15 @@ function closingContext(d, session) {
     d.optional_phase_name ? `Droppable Optional Phase: ${d.optional_phase_name} (${usd(d.optional_phase_price_usd)})` : "No optional phase to drop.",
     `Limits: Max ${d.max_discount_pct}% discount, min ${d.deposit_pct}% deposit, Net ${d.invoice_net_days}. Always call evaluate_deal_terms before quoting adjusted pricing.`,
     brief,
+    formatCall1Facts(session?.objectives),
+    formatProspectBrief(research?.brief, null, { maxChars: 1200 }),
   ].filter(Boolean).join("\n");
 }
 
 export function createDealsHandler({
   db = dealsDb,
   getSession: loadSession = getSession,
+  findResearchByEmail = findFreshBriefByEmail,
   startTavus,
   env = () => process.env,
 } = {}) {
@@ -89,7 +94,11 @@ export function createDealsHandler({
       data = await (startTavus || ((b) => defaultStartTavus(b, e)))({
         pal_id: e.TAVUS_CLOSING_PAL_ID,
         conversation_name: `Closing - ${d.company_name}`,
-        conversational_context: closingContext(d, await loadSession(d.discovery_conversation_id).catch(() => null)),
+        conversational_context: closingContext(
+          d,
+          await loadSession(d.discovery_conversation_id).catch(() => null),
+          d.prospect_email ? await findResearchByEmail(d.prospect_email).catch(() => null) : null,
+        ),
         ...(meetingUrl ? { meeting_url: meetingUrl } : {}),
         ...(properties ? { properties } : {}),
         ...(baseUrl ? { callback_url: `${baseUrl}/api/webhooks/tavus-closing`, ...(e.TAVUS_CALLBACK_SECRET ? { callback_secret: e.TAVUS_CALLBACK_SECRET } : {}) } : {}),

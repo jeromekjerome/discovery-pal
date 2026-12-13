@@ -156,3 +156,19 @@ test("context: start-closing gives the closer the proposal brief (phases and ROI
   assert.match(calls.tavus[0].conversational_context, /Intake agent build \(3 weeks\)/);
   assert.match(calls.tavus[0].conversational_context, /payback 4\.2 months/i);
 });
+
+test("start-closing context includes the Call 1 answers and the prospect research", async () => {
+  const { RICH_SESSION } = await import("./fixtures/proposal-session.js");
+  const session = { ...RICH_SESSION, objectives: { "04_scope_and_handoff": { variables: { decision_maker: "CFO" } } } };
+  const calls = { tavus: [] };
+  const h = createDealsHandler({
+    db: { getDeal: async () => ({ ...OPEN_DEAL, discovery_conversation_id: "c1" }), linkClosingConversation: async () => {} },
+    getSession: async () => session,
+    findResearchByEmail: async (e) => (e === "pat@example.com" ? { brief: { company: { what_they_do: "Freight brokerage", confidence: "medium" }, person: { confidence: "unknown" } } } : null),
+    startTavus: async (b) => { calls.tavus.push(b); return { conversation_id: "conv-9" }; },
+    env: () => ENV,
+  });
+  await h.POST(req("POST", { path: "/api/deals?action=start-closing", body: { deal_id: OPEN_DEAL.deal_id } }));
+  assert.match(calls.tavus[0].conversational_context, /Decision-maker: CFO/);
+  assert.match(calls.tavus[0].conversational_context, /Freight brokerage/);
+});
