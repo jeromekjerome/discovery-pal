@@ -20,8 +20,9 @@ const usd = (n) => "$" + Number(n || 0).toLocaleString("en-US");
 const needsAttention = (s) => Number(s.attempts) >= 5 && !s.gmail_draft_id;
 
 async function fetchJson(url, opts) {
-  const res = await fetch(url, opts);
+  const res = await fetch(url, { ...opts, headers: { ...opts?.headers, ...startTokenHeader() } });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403) $("tokenForm").classList.remove("hidden");
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -29,6 +30,7 @@ async function fetchJson(url, opts) {
 async function loadSessions() {
   try {
     const { sessions } = await fetchJson("/api/sessions");
+    $("tokenForm").classList.add("hidden");
     if (!sessions.length) {
       $("sessionList").innerHTML = '<p class="sub">No discovery sessions yet. Start one above.</p>';
       return;
@@ -112,7 +114,7 @@ $("startForm").addEventListener("submit", async (e) => {
   try {
     const data = await fetchJson("/api/start-session", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...startTokenHeader() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prospectName: $("prospectName").value.trim(), companyName: $("companyName").value.trim(), meetingUrl: $("meetingUrl").value.trim(), customContext: $("customContext").value.trim() }),
     });
     activeId = data.conversation_id;
@@ -138,14 +140,20 @@ async function runProposal(force) {
 $("genBtn").addEventListener("click", () => runProposal(false));
 $("regenBtn").addEventListener("click", () => runProposal(true));
 $("refreshListBtn").addEventListener("click", loadSessions);
+$("tokenForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  try { sessionStorage.setItem("dpal_start_token", $("ownerToken").value.trim()); } catch {}
+  $("ownerToken").value = "";
+  loadSessions();
+});
 $("toggleEmbedBtn").addEventListener("click", () => { const f = $("videoFrame"); f.classList.toggle("hidden"); $("toggleEmbedBtn").textContent = f.classList.contains("hidden") ? "Show Video" : "Hide Video"; });
 $("copyBtn").addEventListener("click", async () => { if (currentSession?.proposal_markdown) { await navigator.clipboard.writeText(currentSession.proposal_markdown); $("copyBtn").textContent = "Copied!"; setTimeout(() => ($("copyBtn").textContent = "Copy Markdown"), 1500); } });
 $("downloadBtn").addEventListener("click", () => { if (!currentSession?.proposal_markdown) return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([currentSession.proposal_markdown], { type: "text/markdown" })); a.download = `proposal-${activeId}.md`; a.click(); });
 
 loadSessions();
 
-// A deployment that sets START_SESSION_TOKEN needs it on every start. The page reads it from this tab's
-// sessionStorage (key dpal_start_token), where the operator puts it; it is never in the page or its address.
+// Owner endpoints need START_SESSION_TOKEN on every request. The owner types it into the page once per tab; it
+// is kept in this tab's sessionStorage (key dpal_start_token) and is never in the page source or its address.
 function startTokenHeader() {
   try {
     const token = sessionStorage.getItem("dpal_start_token");

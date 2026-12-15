@@ -44,6 +44,10 @@
           <h2>Recent Sessions</h2>
           <button id="refreshListBtn" class="btn-ghost" type="button">Refresh</button>
         </div>
+        <form id="tokenForm" class="stack hidden">
+          <input id="ownerToken" type="password" placeholder="Owner token" aria-label="Owner token" autocomplete="off" required />
+          <button type="submit" class="btn-ghost">Unlock</button>
+        </form>
         <div id="sessionList" class="session-list">Loading...</div>
       </div>
     </section>
