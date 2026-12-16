@@ -302,3 +302,45 @@ test("lookup-prospect picks the booking in progress over a sooner-starting next 
   assert.match(body.brief, /Current prospect goal/);
   assert.doesNotMatch(body.brief, /Next prospect goal/);
 });
+
+// Live call, 2026-12-15: "C-O-M-M-O-N-G-R-O-U-N-D. B-I-O dot C-O-M" reached the tool with an extra dot.
+function buildSpoken(emails) {
+  const keys = [];
+  const deals = emails.map((prospect_email, i) => ({ ...DEAL, deal_id: `deal-0000000${i}`, prospect_email }));
+  const POST = createToolsHandler({
+    env: () => ENV, google: null,
+    db: {
+      getDeal: async () => null, markNegotiating: async () => {},
+      findOpenDealByEmail: async (e) => deals.find((d) => d.prospect_email === e) || null,
+      findOpenDealsByEmailKey: async (k) => { keys.push(k); return deals.filter((d) => d.prospect_email.replace(/[^a-z0-9@]/g, "") === k); },
+    },
+  });
+  const ask = async (query) => (await call(POST, "lookup-deal", { query })).json();
+  return { ask, keys };
+}
+
+test("a spoken email with a stray or missing dot, hyphen or space still finds its deal", async () => {
+  for (const q of ["pat.lee@acme.freight.com", "patlee@acmefreight.com", "pat.lee @ acme-freight.com"]) {
+    const body = await buildSpoken(["pat.lee@acmefreight.com"]).ask(q);
+    assert.equal(body.found, true, q);
+    assert.equal(body.source, "spoken_email");
+  }
+});
+
+test("a spoken email with wrong or missing letters finds nothing", async () => {
+  for (const q of ["pat.lee@acme", "pat.lea@acmefreight.com", "@", "pat.lee@"]) {
+    assert.equal((await buildSpoken(["pat.lee@acmefreight.com"]).ask(q)).found, false, q);
+  }
+});
+
+test("a spoken email that could be two different prospects finds nothing", async () => {
+  assert.equal((await buildSpoken(["patlee@acmefreight.com", "pat-lee@acmefreight.com"]).ask("pat.lee@acmefreight.com")).found, false);
+});
+
+test("an exact email never uses the spoken-email match", async () => {
+  const { ask, keys } = buildSpoken(["pat.lee@acmefreight.com", "patlee@acmefreight.com"]);
+  const body = await ask("pat.lee@acmefreight.com");
+  assert.equal(body.source, "email");
+  assert.equal(body.deal_id, "deal-00000000");
+  assert.deepEqual(keys, []);
+});

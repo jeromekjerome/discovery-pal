@@ -51,6 +51,15 @@ async function dealFromCalendar(google, db, closerEmail, at) {
   return null;
 }
 
+// Speech often adds or drops a dot, hyphen or space in an address ("common ground dot bio dot com").
+// Every letter and digit must still match, and only one prospect may fit.
+async function dealFromSpokenEmail(db, spoken) {
+  const key = lc(spoken).replace(/[^a-z0-9@]/g, "");
+  if (!/^[a-z0-9]+@[a-z0-9]+$/.test(key) || !db.findOpenDealsByEmailKey) return null;
+  const deals = await db.findOpenDealsByEmailKey(key);
+  return new Set(deals.map((d) => lc(d.prospect_email))).size === 1 ? deals[0] : null;
+}
+
 // Built per call so a missing key fails that call only, never module load.
 async function defaultSendInvoice(deal, args) {
   const env = process.env;
@@ -89,8 +98,8 @@ export function createToolsHandler({
     const brief = formatProspectBrief(row?.brief || null, facts);
     return json(brief ? { found: true, brief } : { found: false, brief: NO_BACKGROUND });
   }
-  // Order: exact deal id → the closing booking in progress → the exact spoken email.
-  // Never a fuzzy company search.
+  // Order: exact deal id → the closing booking in progress → the spoken email, exact
+  // first, then ignoring punctuation. Never a fuzzy company search.
   async function lookup(args) {
     const q = String(args.query || "").trim().replace(/^\{.*\}$/, "");
     let deal = null;
@@ -108,6 +117,10 @@ export function createToolsHandler({
       if (!deal && q.includes("@")) {
         deal = await db.findOpenDealByEmail(q.toLowerCase());
         source = "email";
+        if (!deal) {
+          deal = await dealFromSpokenEmail(db, q);
+          source = "spoken_email";
+        }
       }
     }
     if (!dealsDb.isOpenDeal(deal)) return json(NOT_FOUND);
